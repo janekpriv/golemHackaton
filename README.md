@@ -12,6 +12,8 @@ uv sync                      # or: python3.12 -m venv .venv && pip install -r re
 
 `requirements.txt` holds only what prediction needs; dev tools (pytest, mypy, notebook) are pinned in `uv.lock`.
 
+On Windows/Linux, torch comes from the PyTorch CUDA 13.0 index (NVIDIA GPU); on macOS it comes from PyPI (MPS/CPU). With pip, add `--extra-index-url https://download.pytorch.org/whl/cu130`. The dense ranker uses CUDA, then MPS, then CPU; override with `--device`.
+
 ## Predict
 
 One command regenerates both submissions from `data/`, validates them, and prints dev MRR@100 / R@1 / R@10 overall and per pool:
@@ -19,6 +21,15 @@ One command regenerates both submissions from `data/`, validates them, and print
 ```bash
 uv run python -m codesearch.pipeline                 # dev + test -> submissions/submission_{dev,test}.csv
 uv run python -m codesearch.pipeline --split dev --k1 1.5 --b 0.6
+uv run python -m codesearch.pipeline --ranker dense --model codesage/codesage-small-v2 --dense-input raw
+```
+
+The dense ranker takes a hub id or a local model directory. Models are read from the local Hugging Face cache first, so once downloaded everything runs offline (set `HF_HUB_OFFLINE=1` to enforce it).
+
+Zero-shot bake-off of the candidate base models on dev (metrics, encoding time, results in `cache/bakeoff_dev.json`):
+
+```bash
+uv run python -m codesearch.bakeoff
 ```
 
 Score matrices are cached in `cache/<ranker>/<split>/pool_<p>.npz`; pass `--no-cache` to recompute.
@@ -43,5 +54,7 @@ uv run mypy codesearch tests --ignore-missing-imports
 - `codesearch/text.py`: identifier splitting shared by queries and code
 - `codesearch/scores.py`: the score-matrix interface every ranker returns, plus its disk cache
 - `codesearch/bm25.py`: BM25 ranker on sparse matrices
+- `codesearch/dense.py`: dense (bi-encoder, cosine) ranker and the Hugging Face encoder with per-model recipes
+- `codesearch/bakeoff.py`: zero-shot model comparison on dev
 - `codesearch/submission.py`: top-100 ranking and a rule-checking submission writer
 - `codesearch/pipeline.py`: the CLI entry point

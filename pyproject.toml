@@ -7,6 +7,8 @@ dependencies = [
     "numpy",
     "scipy",
     "pandas",
+    "torch",
+    "transformers>=4.45,<5",  # remote-code models (CodeT5+, Jina, CodeSage) break on 5.x
 ]
 
 [dependency-groups]
@@ -17,6 +19,15 @@ dev = [
     "scipy-stubs>=1.18.1.1",
     "pandas-stubs>=3.1.2.261202",
 ]
+
+# CUDA wheels on Windows/Linux (NVIDIA GPU); macOS gets the PyPI build (MPS/CPU).
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu130", marker = "sys_platform != 'darwin'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
 
 [build-system]
 requires = ["setuptools>=68"]

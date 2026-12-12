@@ -2,6 +2,7 @@
 
     uv run python -m codesearch.pipeline              # dev + test
     uv run python -m codesearch.pipeline --split dev
+    uv run python -m codesearch.pipeline --ranker dense --model microsoft/unixcoder-base
 """
 import argparse
 import csv
@@ -10,7 +11,7 @@ from pathlib import Path
 
 from codesearch.bm25 import BM25Ranker
 from codesearch.data import Split, load_split
-from codesearch.scores import cached_scores
+from codesearch.scores import Ranker, cached_scores
 from codesearch.submission import rank_top_k, write_submission
 from evaluate import score
 
@@ -40,12 +41,20 @@ def evaluate_per_pool(split: Split, submission_path: Path) -> dict[str | int, di
 
 
 def run(split_name: str, data_dir: Path, out_path: Path, cache_dir: Path | None,
-        k1: float = 1.2, b: float = 0.75) -> dict[str | int, dict] | None:
-    """Rank a split with BM25, write a validated submission, and return metrics if gold is available."""
+        ranker: Ranker | None = None, refresh: bool = False) -> dict[str | int, dict] | None:
+    """Rank a split (BM25 by default), write a validated submission, and return metrics if gold is available."""
     split = load_split(data_dir, split_name)
-    matrices = cached_scores(BM25Ranker(k1=k1, b=b), split, cache_dir)
+    matrices = cached_scores(ranker or BM25Ranker(), split, cache_dir, refresh=refresh)
     write_submission(rank_top_k(matrices), split, out_path)
     return evaluate_per_pool(split, out_path) if split.answers_path else None
+
+
+def build_ranker(args: argparse.Namespace) -> Ranker:
+    if args.ranker == "bm25":
+        return BM25Ranker(k1=args.k1, b=args.b)
+    from codesearch.dense import DenseRanker, HFEncoder  # torch is only imported when needed
+    return DenseRanker(HFEncoder(args.model, device=args.device, batch_size=args.batch_size),
+                       input_mode=args.dense_input)
 
 
 def format_metrics(metrics: dict) -> str:
@@ -55,19 +64,30 @@ def format_metrics(metrics: dict) -> str:
     return "\n".join(lines)
 
 
-def main(argv=None):
+def parse_args(argv=None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--split", nargs="+", choices=["dev", "test"], default=["dev", "test"])
     ap.add_argument("--data-dir", type=Path, default=REPO / "data")
     ap.add_argument("--out-dir", type=Path, default=REPO / "submissions")
     ap.add_argument("--cache-dir", type=Path, default=REPO / "cache")
     ap.add_argument("--no-cache", action="store_true")
-    ap.add_argument("--k1", type=float, default=1.2)
-    ap.add_argument("--b", type=float, default=0.75)
-    args = ap.parse_args(argv)
+    ap.add_argument("--ranker", choices=["bm25", "dense"], default="bm25")
+    ap.add_argument("--k1", type=float, default=1.2, help="BM25")
+    ap.add_argument("--b", type=float, default=0.75, help="BM25")
+    ap.add_argument("--model", default="codesage/codesage-small-v2", help="dense: hub id or local path")
+    ap.add_argument("--device", default=None, help="dense: cuda / mps / cpu (default: best available)")
+    ap.add_argument("--batch-size", type=int, default=64, help="dense")
+    ap.add_argument("--dense-input", choices=["split", "raw"], default="split",
+                    help="dense: identifier-split text (default) or the raw text")
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    ranker = build_ranker(args)
     for split in args.split:
         out = args.out_dir / f"submission_{split}.csv"
-        metrics = run(split, args.data_dir, out, None if args.no_cache else args.cache_dir, args.k1, args.b)
+        metrics = run(split, args.data_dir, out, None if args.no_cache else args.cache_dir, ranker)
         print(f"[{split}] wrote {out}")
         if metrics:
             print(format_metrics(metrics))

@@ -40,13 +40,14 @@ class Ranker(Protocol):
     def score_pool(self, pool: Pool) -> ScoreMatrix: ...
 
 
-def cached_scores(ranker: Ranker, split: Split, cache_dir: Path | None) -> dict[int, ScoreMatrix]:
+def cached_scores(ranker: Ranker, split: Split, cache_dir: Path | None,
+                  refresh: bool = False) -> dict[int, ScoreMatrix]:
     """Score every pool of a split, reusing `cache_dir/<ranker>/<split>/pool_<p>.npz` when present
-    and its ids still match the split."""
+    and its ids still match the split. `refresh` rescores and overwrites the cache."""
     out = {}
     for p, pool in split.pools.items():
         path = Path(cache_dir) / ranker.name / split.name / f"pool_{p}.npz" if cache_dir else None
-        m = ScoreMatrix.load(path) if path and path.exists() else None
+        m = ScoreMatrix.load(path) if path and path.exists() and not refresh else None
         if m is None or m.query_ids != pool.query_ids or m.candidate_ids != pool.candidate_ids:
             m = ranker.score_pool(pool)
             if path:
