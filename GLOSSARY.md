@@ -39,7 +39,7 @@ _Avoid_: ensemble, blending
 
 **Pool assignment**:
 Rescoring that uses the one-to-one structure of a pool, judging all queries of the pool jointly instead of each in isolation.
-_Avoid_: matching, Hungarian trick
+_Avoid_: matching, Hungarian trick, pooling (in dense rankers that means turning token embeddings into one vector)
 
 **Submission**:
 A CSV with up to 100 ranked candidates per query, from the query's own pool.

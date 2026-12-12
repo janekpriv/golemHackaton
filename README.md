@@ -39,6 +39,18 @@ uv run python -m codesearch.pipeline --ranker bm25 dense --model codesage/codesa
 uv run python -m codesearch.tune_fusion --ranker bm25 dense --model codesage/codesage-small-v2 --dense-input raw
 ```
 
+Several dense rankers can be fused: name each one as `dense:<hub id or local dir>` (a bare `dense` uses `--model`). `--dense-input` is shared, and `--weights` follow the `--ranker` order:
+
+```bash
+uv run python -m codesearch.tune_fusion --dense-input raw \
+    --ranker bm25 dense:models/codesage-small-v2-ft dense:jinaai/jina-embeddings-v2-base-code
+uv run python -m codesearch.pipeline --dense-input raw \
+    --ranker bm25 dense:models/codesage-small-v2-ft dense:jinaai/jina-embeddings-v2-base-code \
+    --weights 0.1 0.4 0.5 --assign --assign-temperature 0.2 --assign-iterations 30
+```
+
+In zsh, a weight list kept in a variable must be expanded as `${=w}`; a plain `$w` is passed as one argument.
+
 The dense ranker takes a hub id or a local model directory. Models are read from the local Hugging Face cache first, so once downloaded everything runs offline (set `HF_HUB_OFFLINE=1` to enforce it).
 
 Zero-shot bake-off of the candidate base models on dev (metrics, encoding time, results in `cache/bakeoff_dev.json`):

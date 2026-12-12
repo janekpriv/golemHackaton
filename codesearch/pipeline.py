@@ -5,6 +5,8 @@
     uv run python -m codesearch.pipeline --ranker dense --model microsoft/unixcoder-base
     uv run python -m codesearch.pipeline --split dev --assign    # Sinkhorn, tuned on BM25: T=2, 10 iterations
     uv run python -m codesearch.pipeline --split dev --ranker bm25 dense --dense-input raw --weights 0.3 0.7
+    uv run python -m codesearch.pipeline --split dev --dense-input raw \
+        --ranker bm25 dense:models/codesage-small-v2-ft dense:jinaai/jina-embeddings-v2-base-code --weights 0.2 0.4 0.4
 """
 import argparse
 import csv
@@ -75,17 +77,27 @@ def run(split_name: str, data_dir: Path, out_path: Path, cache_dir: Path | None,
     return evaluate_per_pool(split, out_path) if split.answers_path else None
 
 
-def build_ranker(args: argparse.Namespace, kind: str | None = None) -> Ranker:
-    """One ranker of `kind` (default: the first `--ranker`), configured from the flags."""
-    if (kind or args.ranker[0]) == "bm25":
+def ranker_spec(spec: str) -> str:
+    """`--ranker` value: `bm25`, `dense` (the model from `--model`) or `dense:<hub id or local path>`."""
+    kind, sep, model = spec.partition(":")
+    if spec == "bm25" or spec == "dense" or (kind == "dense" and model):
+        return spec
+    raise argparse.ArgumentTypeError(f"{spec!r}: expected bm25, dense or dense:<model>")
+
+
+def build_ranker(args: argparse.Namespace, spec: str | None = None) -> Ranker:
+    """One ranker from a `--ranker` spec (default: the first), configured from the flags."""
+    spec = spec or args.ranker[0]
+    if spec == "bm25":
         return BM25Ranker(k1=args.k1, b=args.b)
     from codesearch.dense import DenseRanker, HFEncoder  # torch is only imported when needed
-    return DenseRanker(HFEncoder(args.model, device=args.device, batch_size=args.batch_size),
+    model = spec.partition(":")[2] or args.model
+    return DenseRanker(HFEncoder(model, device=args.device, batch_size=args.batch_size),
                        input_mode=args.dense_input)
 
 
 def build_rankers(args: argparse.Namespace) -> list[Ranker]:
-    return [build_ranker(args, kind) for kind in args.ranker]
+    return [build_ranker(args, spec) for spec in args.ranker]
 
 
 def build_fusion(args: argparse.Namespace) -> Fusion | None:
@@ -116,15 +128,17 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--out-dir", type=Path, default=REPO / "submissions")
     ap.add_argument("--cache-dir", type=Path, default=REPO / "cache")
     ap.add_argument("--no-cache", action="store_true")
-    ap.add_argument("--ranker", nargs="+", choices=["bm25", "dense"], default=["bm25"],
-                    help="one ranker, or several to fuse (e.g. --ranker bm25 dense)")
+    ap.add_argument("--ranker", nargs="+", type=ranker_spec, default=["bm25"],
+                    help="one ranker, or several to fuse: bm25, dense (uses --model) or dense:<model> "
+                         "(e.g. --ranker bm25 dense:models/codesage-small-v2-ft dense:jinaai/jina-embeddings-v2-base-code)")
     ap.add_argument("--weights", type=float, nargs="+", default=None,
                     help="fusion: one weight per --ranker (default: equal)")
     ap.add_argument("--fusion-norm", choices=NORMS, default="zscore",
                     help="fusion: per-query score normalisation before the weighted sum")
     ap.add_argument("--k1", type=float, default=1.2, help="BM25")
     ap.add_argument("--b", type=float, default=0.75, help="BM25")
-    ap.add_argument("--model", default="codesage/codesage-small-v2", help="dense: hub id or local path")
+    ap.add_argument("--model", default="codesage/codesage-small-v2",
+                    help="dense: hub id or local path for a bare `--ranker dense`")
     ap.add_argument("--device", default=None, help="dense: cuda / mps / cpu (default: best available)")
     ap.add_argument("--batch-size", type=int, default=64, help="dense")
     ap.add_argument("--dense-input", choices=["split", "raw"], default="split",
@@ -137,6 +151,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--assign-hungarian", action="store_true",
                     help="pool assignment: put the Hungarian-assigned candidate at rank 1")
     args = ap.parse_args(argv)
+    args.ranker = [f"dense:{args.model}" if r == "dense" else r for r in args.ranker]
     if len(set(args.ranker)) != len(args.ranker):
         ap.error("--ranker lists a ranker twice")
     if args.weights is not None and len(args.weights) != len(args.ranker):

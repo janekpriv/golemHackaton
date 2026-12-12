@@ -121,3 +121,38 @@ def test_cli_flags_select_the_rankers_to_fuse_and_their_weights(tmp_path):
 
     with pytest.raises(SystemExit):
         parse_args(["--ranker", "bm25", "dense", "--weights", "1"])  # one weight per ranker
+
+
+def test_ranker_spec_names_a_model_per_dense_ranker(tmp_path):
+    from codesearch.pipeline import build_rankers
+    a, b = tmp_path / "model_a", tmp_path / "model_b"
+    for ckpt in (a, b):
+        ckpt.mkdir()
+        (ckpt / "config.json").write_text(json.dumps({"_name_or_path": "codesage/codesage-small-v2"}))
+
+    args = parse_args(["--ranker", "bm25", f"dense:{a}", f"dense:{b}", "--weights", "0.2", "0.4", "0.4"])
+
+    bm25, dense_a, dense_b = build_rankers(args)
+    assert "model_a" in dense_a.name and "model_b" in dense_b.name
+
+
+def test_bare_dense_ranker_uses_the_model_flag():
+    args = parse_args(["--ranker", "bm25", "dense", "dense:other/model", "--model", "some/model"])
+    assert args.ranker == ["bm25", "dense:some/model", "dense:other/model"]
+    assert parse_args(["--ranker", "dense"]).ranker == ["dense:codesage/codesage-small-v2"]
+
+
+@pytest.mark.parametrize("rankers", [
+    ["dense:x/y", "dense:x/y"],
+    ["dense", "dense:codesage/codesage-small-v2"],  # the same model, once through --model
+    ["bm25", "bm25"],
+])
+def test_the_same_ranker_twice_is_rejected(rankers):
+    with pytest.raises(SystemExit):
+        parse_args(["--ranker", *rankers])
+
+
+@pytest.mark.parametrize("spec", ["bm25:x", "dense:", "sparse"])
+def test_malformed_ranker_specs_are_rejected(spec):
+    with pytest.raises(SystemExit):
+        parse_args(["--ranker", spec])

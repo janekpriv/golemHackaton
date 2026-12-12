@@ -23,6 +23,7 @@ Log of every experiment. All scores are on dev (5 pools × 1000 queries) using t
 | 5b | CodeSage (2h) + pool assignment: Sinkhorn T=0.01, 100 iterations (re-tuned for cosine) ⚠️ dataset structure | 0.8338 | 0.7948 | 0.9054 | ✗ (5c better on pools 1–2 and 3–4) |
 | 5c | Fusion (5a) + pool assignment: Sinkhorn T=0.2, 100 iterations ⚠️ dataset structure | 0.8524 | 0.8126 | 0.9190 | superseded by 6 |
 | 6 | Fine-tuned `codesage/codesage-small-v2` (`raw`, 60k pairs, 2 ep, InfoNCE bs=64 GradCache, best ckpt step 1500) | **0.8641** | **0.8078** | **0.9590** | ✅ current test submission |
+| 7a | Fusion BM25 0.05 + CodeSage 0.5 + Jina 0.45 (both zero-shot, `raw`), z-score, + pool assignment T=0.3, 30 iterations ⚠️ dataset structure · preliminary | 0.8929 | 0.8542 | 0.9578 | ⏳ redo with fine-tuned CodeSage (#7) and Jina |
 
 ### 1. BM25 tracer bullet (issue #2)
 
@@ -142,6 +143,18 @@ No dev score: this prepares training data for the dense ranker (#7), it does not
 - **Official dev & test verification (`HF_HUB_OFFLINE=1`):** `codesearch.pipeline --split dev test --ranker dense --model models/codesage-small-v2-ft --dense-input raw`, independently confirmed by `evaluate.py` (`MRR@100=0.8641`, `Recall@1=0.8078`, `Recall@10=0.9590`, matching `train_log.json` to 4 decimals) and `validate_submission.py` (`VALID: 500000 rows; 5000 of 5000 queries covered`). Per-pool MRR@100: 0: `0.8649` · 1: `0.8621` · 2: `0.8761` · 3: `0.8626` · 4: `0.8549` (+0.074 to +0.097 on every pool). Checkpoint directory size: **489.8 MB** (under the 2 GB limit; weights gitignored until the single LFS commit at code freeze, `train_log.json` tracked).
 - **Sanity check on the jump (`0.7800 → 0.8641`, +0.0841 MRR, R@10 `0.8678 → 0.9590`):** training reads only `cache/train_prepared.jsonl.gz` (derived solely from `data/train.jsonl.gz`, disjoint repositories per `docs/data_card.md`); `dev_answers.csv` is loaded only inside `evaluate_dev()` under `model.eval()` / `torch.inference_mode()`. Gains are uniform across all 5 dev pools and smooth across epochs, consistent with adapting CodeSage from natural code to AdvTest `Func`/`arg_N` anonymised functions and CSN docstring style.
 
+### 7. A second dense ranker in fusion (issue #12)
+
+- **What:** `--ranker` now takes `dense:<hub id or local dir>`, so several dense rankers can be fused (`--ranker bm25 dense:A dense:B --weights …`). A bare `dense` still means `--model`. Duplicates are checked after that substitution, so `dense dense:<same model>` is rejected. `fuse()` and `tune_fusion` already handled N rankers, so only argument parsing changed. The ranker names, and with them the cache keys, are unchanged.
+- **Byte-identical check:** 5c run with the `origin/main` code (bare `dense`) and with the new code (`dense:codesage/codesage-small-v2`, empty cache): `cmp` identical, both 0.8524.
+- **Why Jina:** in the zero-shot bake-off (§3), CodeSage leads in R@1 (0.726 vs 0.653) and Jina in R@10 (0.880 vs 0.868). Different errors are what fusion and pool assignment gain from. Provenance was checked in §3. CodeSage (~0.5 GB) and Jina (~0.65 GB) together fit the 2 GB limit.
+- **Preliminary, both zero-shot** (the fine-tuned CodeSage weights are not on this machine, see #8). Zero-shot Jina alone reproduces the bake-off (0.7331).
+  - *Fusion only* (`tune_fusion`, 3D simplex, step 0.05): best z-score (0.05, 0.5, 0.45) gives pools 1–2: 0.8132, pools 3–4: 0.8086. The 2-way (0.2, 0.8, 0) gives 0.7915 on pools 1–2.
+  - *With pool assignment* at (0.05, 0.5, 0.45): best T=0.3, 30 iterations, no Hungarian. Pools 1–2: 0.8993, pools 3–4: **0.8843**, against 0.8433 for 5c (and 0.8474 for 5c's weights at T=0.3). That is +0.04, far above the +0.005 keep threshold.
+  - *The weights move under assignment.* A sweep at T=0.3 shows that more Jina helps once assignment runs: (0.05, 0.4, 0.55) gives 0.9024 / 0.8886, and (0.1, 0.45, 0.45) gives 0.9015 / 0.8906. In #5 the order fusion → assignment was safe; here weights and T have to be tuned jointly. A joint grid (BM25 0–0.15 × Jina 0.4–0.7 × T {0.2, 0.3, 0.5} × iterations {30, 100}, selected on pools 1–2) is running; the best so far is (0.1, 0.4, 0.5), T=0.2, 30 iterations: 0.9037 / 0.8916.
+  - *Leak check:* nothing in the dense, fusion or assignment code reads `dev_answers.csv`. Official `evaluate.py` on all 5 pools: **0.8929 / 0.8542 / 0.9578**. Pool 0, used neither for tuning nor for checking, gives 0.8972, in line with the rest (0.8798–0.9079).
+- **Next:** repeat with `dense:models/codesage-small-v2-ft` and the fine-tuned Jina. Keep the 3-way only if, after assignment, it beats the best 2-way by > 0.005 MRR on pools 3–4. The test submission stays on 6 until then.
+
 ## AI-agent use
 
 - **#2, implemented by Claude Code (`/implement`, TDD).** The agent tested only at the seams agreed in the spec (#1): the end-to-end pipeline on a synthetic split, `tokenize()` examples, and the score-matrix cache.
@@ -236,3 +249,9 @@ No dev score: this prepares training data for the dense ranker (#7), it does not
   - Changing `pipeline.py`'s default `--model` / `--dense-input` to the local fine-tuned checkpoint now: `models/` weights stay gitignored until the single Git LFS commit at code freeze (1 GB monthly quota), and `tests/test_dense.py` asserts distinct `split` vs `raw` cache keys.
   - Dropping GradCache or reverting `--eval-every 500`: GradCache is required to fit `bs=64` on 8 GB VRAM without spilling to Windows shared memory, and 500-step evals cost only ~2.3 min total while catching the exact step-1500 peak (`0.8641`).
   - Re-running 40 min of training solely to replace the diagnostic `train_loss` float in `train_log.json`, or reshuffling `train_prepared.jsonl.gz` per `--seed` (`prepare_train.py` pre-shuffles with seed 0 specifically so the first `N` rows are a reproducible subset).
+- **Second dense ranker (#12).**
+  - *Grilling before coding.* The user asked whether a second fine-tuned dense ranker belongs in the fusion. The agent first settled ambiguous terms: "weights" meant fusion weights, not checkpoint weights, and "pooling" meant pool assignment, not embedding pooling. The latter is now an _Avoid_ term in the glossary. It proposed a different base model (Jina) rather than a second CodeSage, because fusing two checkpoints of one model tends to add little, and it set a keep threshold (+0.005 MRR on pools 3–4 after assignment) before any number was seen.
+  - *Treating a jump as suspect.* The +0.04 gain is far above the earlier fusion gain (+0.006), so before trusting it the agent checked the hold-out pool 0 and that no ranking code reads the answers.
+  - *Questioning its own procedure.* The weight sweep around the optimum showed that, unlike in #5, assignment prefers different fusion weights, so the agent switched to a joint grid instead of reporting the sequentially tuned setting.
+  - *The zsh trap again.* The first sweep printed nothing because `--weights $w` is one argument in zsh (the same mistake as in #5). It was caught because the output was empty, rerun with `${=w}`, and the trap is now noted in the README.
+
