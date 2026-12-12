@@ -7,8 +7,10 @@ Ranks the 1000 anonymised Python functions in each query's pool. See `CHALLENGE_
 Python 3.12 via [uv](https://docs.astral.sh/uv/) (dependencies pinned in `uv.lock` and `requirements.txt`):
 
 ```bash
-uv sync                      # or: python3.12 -m venv .venv && pip install -r requirements.txt
+uv sync                      # or: python3.12 -m venv .venv && pip install -r requirements.txt pytest
 ```
+
+`requirements.txt` holds only what prediction needs; dev tools (pytest, mypy, notebook) are pinned in `uv.lock`.
 
 ## Predict
 

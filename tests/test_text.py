@@ -19,3 +19,7 @@ def test_func_inside_attribute_call_keeps_the_receiver():
 
 def test_query_text_uses_the_same_vocabulary_as_code():
     assert tokenize("Returns the JSON-encoded userName.") == ["returns", "the", "json", "encoded", "user", "name"]
+
+
+def test_func_behind_an_underscore_prefix_is_neutralised():
+    assert tokenize("self._Func(arg_0, _arg_1)") == ["self"]

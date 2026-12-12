@@ -7,7 +7,8 @@ Log of every experiment. All scores are on dev (5 pools × 1000 queries) using t
 | # | Change | Dev MRR@100 | R@1 | R@10 | Kept |
 |---|---|---|---|---|---|
 | 0 | Notebook shared-words baseline (reference only) | 0.2187 | 0.1536 | 0.3470 | — |
-| 1 | BM25 (k1=1.2, b=0.75) over identifier-split tokens, `Func`/`arg_N` dropped, index per pool | 0.4478 | 0.3734 | 0.5926 | ✅ first test submission |
+| 1 | BM25 (k1=1.2, b=0.75) over identifier-split tokens, `Func`/`arg_N` dropped, index per pool | 0.4478 | 0.3734 | 0.5926 | superseded by 1b |
+| 1b | Also drop `Func`/`arg_N` behind an underscore (`self._Func(`: 170 hits in dev+test) | 0.4480 | 0.3736 | 0.5936 | ✅ first test submission |
 
 ### 1. BM25 tracer bullet (issue #2)
 
@@ -23,3 +24,12 @@ Log of every experiment. All scores are on dev (5 pools × 1000 queries) using t
   - When the first synthetic smoke test scored MRR 0.925 instead of 1.0, the agent printed the per-query scores before changing anything. The cause was a fixture pair with no shared word ("Plot the histogram" vs `plt.hist`). It fixed the fixture, not the ranker.
   - The cache code was written before its test. To make sure the test could still fail, the agent disabled the cache and watched the test go red before trusting it.
   - The agent compared BM25 against the notebook baseline on the same scorer before accepting the dev score, as a leak check.
+- **Code review (two sub-agents, standards + spec) on the #2 commit.** What we accepted:
+  - `\bFunc\b` missed `self._Func(`. We checked the data before acting on this: there are 170 such occurrences. Fixed, which is entry 1b.
+  - The score-matrix cache could serve stale scores after a tokeniser edit, which would quietly break "measure every change". The cache key now includes a hash of `bm25.py` and `text.py`.
+  - We removed the dead `load_gold`, renamed "doc" to "candidate" in BM25 to match the glossary, and made `requirements.txt` prediction-only (no Jupyter).
+
+  What we declined, and why:
+  - Pinning torch, transformers and sentence-transformers now. They belong to the dense-ranker ticket.
+  - Making `run()` take a `Ranker`. We will do that once a second ranker exists, rather than speculatively.
+  - Moving all the CSV header knowledge into `data.py`. That is a small duplication, and the headers are fixed by the organisers.

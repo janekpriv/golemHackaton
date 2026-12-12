@@ -1,5 +1,4 @@
 """The single place that knows the data file formats."""
-import csv
 import json
 from collections import defaultdict
 from dataclasses import dataclass
@@ -59,8 +58,3 @@ def load_split(data_dir: Path, split: str) -> Split:
     answers = data_dir / f"{split}_answers.csv"
     return Split(split, pools, answers if answers.exists() else None, cand_path)
 
-
-def load_gold(answers_path: Path) -> dict[str, str]:
-    """query_id -> gold candidate_id."""
-    with open(answers_path, newline="") as f:
-        return {r["query_id"]: r["candidate_id"] for r in csv.DictReader(f)}
