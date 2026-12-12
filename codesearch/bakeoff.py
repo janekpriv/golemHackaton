@@ -14,15 +14,10 @@ import time
 import traceback
 from pathlib import Path
 
-from codesearch.dense import DenseRanker, HFEncoder
+from codesearch.dense import RECIPES, DenseRanker, HFEncoder
 from codesearch.pipeline import REPO, run
 
-MODELS = [
-    "microsoft/unixcoder-base",
-    "Salesforce/codet5p-110m-embedding",
-    "jinaai/jina-embeddings-v2-base-code",
-    "codesage/codesage-small-v2",
-]
+MODELS = list(RECIPES)
 
 
 def bake(model: str, args: argparse.Namespace) -> dict:

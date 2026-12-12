@@ -14,7 +14,7 @@ from typing import Literal, Protocol
 import numpy as np
 
 from codesearch.data import Pool
-from codesearch.scores import ScoreMatrix
+from codesearch.scores import ScoreMatrix, source_hash
 from codesearch.text import tokenize
 
 QUERY_MAX_LEN = 128
@@ -34,8 +34,7 @@ def identifier_split(text: str) -> str:
     return " ".join(tokenize(text))
 
 
-_SOURCE_HASH = hashlib.sha1(b"".join(
-    (Path(__file__).parent / f).read_bytes() for f in ("dense.py", "text.py"))).hexdigest()[:8]
+_SOURCE_HASH = source_hash("dense.py", "text.py")
 
 
 def _l2_normalise(x: np.ndarray) -> np.ndarray:
@@ -66,7 +65,7 @@ class DenseRanker:
 
 @dataclass(frozen=True)
 class Recipe:
-    pooling: Literal["mean", "cls", "model"] = "mean"  # "model": the forward pass returns the embedding
+    pooling: Literal["mean", "model"] = "mean"  # "model": the forward pass returns the embedding
     trust_remote_code: bool = False
     text_prefix: str = ""  # prepended to every text before tokenising (special tokens are recognised)
     add_eos_token: bool = False
@@ -134,10 +133,9 @@ def _resolve_recipe(model: str) -> Recipe:
 
 
 class HFEncoder:
-    def __init__(self, model: str, device: str | None = None, batch_size: int = 64,
-                 recipe: Recipe | None = None):
+    def __init__(self, model: str, device: str | None = None, batch_size: int = 64):
         self.model_name = model
-        self.recipe = recipe or _resolve_recipe(model)
+        self.recipe = _resolve_recipe(model)
         self.device_pref, self.batch_size = device, batch_size
         self.name = _model_tag(model)
         self._model = self._tokenizer = None
@@ -167,7 +165,7 @@ class HFEncoder:
         tokenizer, model = self.load()
         order = np.argsort([-len(t) for t in texts], kind="stable")  # similar lengths share a batch
         out: list[np.ndarray] = [np.empty(0)] * len(texts)
-        use_amp = self.device == "cuda"
+        use_amp = self.device.startswith("cuda")
         with torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
             for start in range(0, len(texts), self.batch_size):
                 idx = order[start:start + self.batch_size]
@@ -182,7 +180,5 @@ class HFEncoder:
         if self.recipe.pooling == "model":
             return output if not isinstance(output, tuple) else output[0]
         hidden = output[0]
-        if self.recipe.pooling == "cls":
-            return hidden[:, 0]
         m = mask.unsqueeze(-1).to(hidden.dtype)
         return (hidden * m).sum(1) / m.sum(1).clamp(min=1e-9)

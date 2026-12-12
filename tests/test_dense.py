@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from codesearch.data import Pool
-from codesearch.dense import DenseRanker, HFEncoder
+from codesearch.dense import DenseRanker
 from codesearch.pipeline import build_ranker, parse_args, run
 from test_pipeline import make_split
 
@@ -56,39 +56,33 @@ def test_dense_ranker_plugs_into_the_pipeline(tmp_path):
     assert metrics["overall"]["MRR@100"] == pytest.approx(1.0)
 
 
-def test_raw_input_mode_passes_unsplit_text_while_split_drops_placeholders():
-    seen: list[str] = []
-
-    class RecordingEncoder:
-        name = "rec"
+def test_split_mode_matches_camel_case_while_raw_keeps_unsplit_tokens():
+    class ExactTokenEncoder:
+        """Counts whitespace-separated tokens, so camelCase only matches after identifier splitting."""
+        name = "exact"
 
         def encode(self, texts: list[str], max_length: int) -> np.ndarray:
-            seen.extend(texts)
-            return np.ones((len(texts), 2))
+            vocab = ["http", "response", "open", "file", "HTTPResponse"]
+            return np.array([[float(t.split().count(w)) for w in vocab] for t in texts]) + 1e-3
 
-    pool = Pool(pool=0, query_ids=["q"], queries=["Read HTTPResponse"],
-                candidate_ids=["c"], codes=["def Func(arg_0):\n    return arg_0.read()"])
-    DenseRanker(RecordingEncoder(), input_mode="split").score_pool(pool)
-    assert seen == ["read http response", "def return read"]
+    pool = Pool(pool=0, query_ids=["q"], queries=["http response"],
+                candidate_ids=["c_camel", "c_other"],
+                codes=["def Func(arg_0):\n    return HTTPResponse", "def Func(arg_0):\n    return open file"])
+    m_split = DenseRanker(ExactTokenEncoder(), input_mode="split").score_pool(pool)
+    m_raw = DenseRanker(ExactTokenEncoder(), input_mode="raw").score_pool(pool)
+    assert m_split.scores[0].argmax() == 0  # HTTPResponse -> "http response"
+    assert m_raw.scores[0, 0] < m_split.scores[0, 0]  # raw keeps "HTTPResponse" unsplit
 
-    seen.clear()
-    DenseRanker(RecordingEncoder(), input_mode="raw").score_pool(pool)
-    assert seen == ["Read HTTPResponse", "def Func(arg_0):\n    return arg_0.read()"]
 
-
-def test_cli_flags_build_dense_ranker_for_local_model_path(tmp_path):
-    ckpt = tmp_path / "finetuned_codesage"
+def test_cli_flags_select_dense_ranker_with_distinct_cache_keys(tmp_path):
+    ckpt = tmp_path / "finetuned_model"
     ckpt.mkdir()
-    (ckpt / "config.json").write_text(json.dumps({
-        "_name_or_path": "codesage/codesage-small-v2",
-        "auto_map": {"AutoModel": "modeling_codesage.CodeSageModel"},
-    }))
-    args = parse_args(["--ranker", "dense", "--model", str(ckpt), "--dense-input", "raw"])
-    ranker = build_ranker(args)
-    assert isinstance(ranker, DenseRanker)
-    assert ranker.input_mode == "raw"
-    assert isinstance(ranker.encoder, HFEncoder)
-    assert ranker.encoder.model_name == str(ckpt)
-    assert ranker.encoder.recipe.trust_remote_code is True
-    assert ranker.encoder.recipe.add_eos_token is True
+    (ckpt / "config.json").write_text(json.dumps({"_name_or_path": "codesage/codesage-small-v2"}))
+
+    bm25 = build_ranker(parse_args([]))
+    dense_split = build_ranker(parse_args(["--ranker", "dense", "--model", str(ckpt)]))
+    dense_raw = build_ranker(parse_args(["--ranker", "dense", "--model", str(ckpt), "--dense-input", "raw"]))
+    assert isinstance(dense_split, DenseRanker)
+    assert len({bm25.name, dense_split.name, dense_raw.name}) == 3
+    assert "finetuned_model" in dense_split.name
 

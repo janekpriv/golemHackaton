@@ -1,13 +1,11 @@
 """BM25 ranker on sparse matrices, indexed per pool."""
-import hashlib
 from collections import Counter
-from pathlib import Path
 
 import numpy as np
 from scipy import sparse
 
 from codesearch.data import Pool
-from codesearch.scores import ScoreMatrix
+from codesearch.scores import ScoreMatrix, source_hash
 from codesearch.text import tokenize
 
 
@@ -22,8 +20,7 @@ def _count_matrix(token_lists: list[list[str]], vocab: dict[str, int]) -> sparse
 
 
 # Score-matrix cache key includes the scoring code, so editing tokenisation or BM25 invalidates it.
-_SOURCE_HASH = hashlib.sha1(b"".join(
-    (Path(__file__).parent / f).read_bytes() for f in ("bm25.py", "text.py"))).hexdigest()[:8]
+_SOURCE_HASH = source_hash("bm25.py", "text.py")
 
 
 class BM25Ranker:

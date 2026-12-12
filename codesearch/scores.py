@@ -4,6 +4,7 @@ A ranker is any object with a `name` (unique per configuration, used as cache ke
 `score_pool(pool) -> ScoreMatrix`. Rows are queries, columns are candidates, higher is better.
 """
 from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 from typing import Protocol
 
@@ -32,6 +33,12 @@ class ScoreMatrix:
     def load(cls, path: Path) -> "ScoreMatrix":
         with np.load(path) as z:
             return cls(z["scores"], z["query_ids"].tolist(), z["candidate_ids"].tolist())
+
+
+def source_hash(*filenames: str) -> str:
+    """Short fingerprint of source files in this package, so cache keys invalidate on code edits."""
+    pkg = Path(__file__).parent
+    return hashlib.sha1(b"".join((pkg / f).read_bytes() for f in filenames)).hexdigest()[:8]
 
 
 class Ranker(Protocol):
