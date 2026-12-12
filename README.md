@@ -30,6 +30,13 @@ uv run python evaluate.py data/dev_answers.csv submissions/submission_dev.csv da
 uv run python validate_submission.py submissions/submission_test.csv data/test_queries.jsonl data/test_candidates.jsonl
 ```
 
+## Prepare training data
+
+```bash
+uv run python -m codesearch.prepare_train            # -> cache/train_prepared.jsonl.gz (+ .report.json), seed 0
+uv run python -m codesearch.prepare_train --show 5   # also print anonymised train vs dev side by side
+```
+
 ## Test
 
 ```bash
@@ -40,6 +47,8 @@ uv run mypy codesearch tests --ignore-missing-imports
 ## Layout
 
 - `codesearch/data.py`: loads a split grouped by pool
+- `codesearch/anonymise.py`: turns a training function into anonymised code like dev/test
+- `codesearch/prepare_train.py`: anonymised, identifier-split, shuffled training set
 - `codesearch/text.py`: identifier splitting shared by queries and code
 - `codesearch/scores.py`: the score-matrix interface every ranker returns, plus its disk cache
 - `codesearch/bm25.py`: BM25 ranker on sparse matrices
