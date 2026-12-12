@@ -114,3 +114,19 @@ def test_dev_run_reports_overall_and_per_pool_metrics(data_dir, tmp_path):
         assert set(m) >= {"MRR@100", "Recall@1", "Recall@10"}
     assert metrics["overall"]["MRR@100"] == pytest.approx(1.0)
     assert metrics[1]["queries"] == 5
+
+
+def test_pool_assignment_flag_runs_end_to_end(data_dir, tmp_path):
+    make_split(data_dir, "dev", with_answers=True)
+    out = tmp_path / "submission_dev.csv"
+
+    from codesearch.pipeline import main
+    main(["--split", "dev", "--data-dir", str(data_dir), "--out-dir", str(tmp_path),
+          "--cache-dir", str(tmp_path / "cache"),
+          "--assign", "--assign-temperature", "0.5", "--assign-iterations", "10", "--assign-hungarian"])
+
+    from evaluate import score
+    rows = read_submission(out)
+    assert {r["query_id"] for r in rows} == {f"q{i}" for i in range(10)}
+    metrics = score(str(data_dir / "dev_answers.csv"), str(out), str(data_dir / "dev_candidates.jsonl"))
+    assert metrics["MRR@100"] == pytest.approx(1.0)
