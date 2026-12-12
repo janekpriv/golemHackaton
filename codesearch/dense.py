@@ -160,18 +160,23 @@ class HFEncoder:
             self._model = _from_pretrained(AutoModel, self.model_name, trust_remote_code=trust).to(self.device).eval()
         return self._tokenizer, self._model
 
+    def embed_batch(self, texts: list[str], max_length: int):
+        """Tokenise, forward and pool one batch as a float32 tensor on `self.device` (differentiable)."""
+        tokenizer, model = self.load()
+        enc = tokenizer([self.recipe.text_prefix + t for t in texts], padding=True, truncation=True,
+                        max_length=max_length, return_tensors="pt").to(self.device)
+        return self._pool(model(**enc), enc["attention_mask"]).float()
+
     def encode(self, texts: list[str], max_length: int) -> np.ndarray:
         import torch
-        tokenizer, model = self.load()
+        self.load()
         order = np.argsort([-len(t) for t in texts], kind="stable")  # similar lengths share a batch
         out: list[np.ndarray] = [np.empty(0)] * len(texts)
         use_amp = self.device.startswith("cuda")
         with torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
             for start in range(0, len(texts), self.batch_size):
                 idx = order[start:start + self.batch_size]
-                enc = tokenizer([self.recipe.text_prefix + texts[i] for i in idx], padding=True, truncation=True,
-                                max_length=max_length, return_tensors="pt").to(self.device)
-                emb = self._pool(model(**enc), enc["attention_mask"]).float().cpu().numpy()
+                emb = self.embed_batch([texts[i] for i in idx], max_length).cpu().numpy()
                 for i, e in zip(idx, emb):
                     out[i] = e
         return np.stack(out)

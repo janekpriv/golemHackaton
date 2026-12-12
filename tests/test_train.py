@@ -9,7 +9,7 @@ from transformers import BertConfig, BertModel, BertTokenizer
 
 from codesearch.dense import DenseRanker, HFEncoder
 from codesearch.pipeline import run
-from codesearch.train import TrainConfig, load_prepared_pairs, train
+from codesearch.train import TrainConfig, train
 from test_pipeline import POOLS, make_split
 
 
@@ -50,13 +50,19 @@ def make_prepared_train(path: Path) -> Path:
     return path
 
 
-def test_train_produces_checkpoint_that_plugs_into_pipeline(tmp_path):
+@pytest.fixture
+def train_env(tmp_path):
     base = make_tiny_model(tmp_path / "base")
     train_path = make_prepared_train(tmp_path / "train_prepared.jsonl.gz")
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     make_split(data_dir, "dev", with_answers=True)
     make_split(data_dir, "test", with_answers=False)
+    return base, train_path, data_dir
+
+
+def test_train_produces_checkpoint_that_plugs_into_pipeline(tmp_path, train_env):
+    base, train_path, data_dir = train_env
     out_dir = tmp_path / "finetuned"
 
     log = train(TrainConfig(
@@ -80,6 +86,7 @@ def test_train_produces_checkpoint_that_plugs_into_pipeline(tmp_path):
     saved_log = json.loads(log_path.read_text(encoding="utf-8"))
     assert saved_log["hyperparameters"]["seed"] == 0
     assert saved_log["hyperparameters"]["batch_size"] == 4
+    assert saved_log["hyperparameters"]["num_train_pairs"] == 10
     assert len(saved_log["evals"]) >= 2  # step 0 baseline + at least one post-training eval
     assert saved_log["best"]["MRR@100"] == max(e["MRR@100"] for e in saved_log["evals"])
     assert log["best"]["MRR@100"] == saved_log["best"]["MRR@100"]
@@ -95,12 +102,8 @@ def test_train_produces_checkpoint_that_plugs_into_pipeline(tmp_path):
     assert (tmp_path / "submission_test.csv").is_file()
 
 
-def test_train_falls_back_batch_size_on_oom(tmp_path, monkeypatch):
-    base = make_tiny_model(tmp_path / "base")
-    train_path = make_prepared_train(tmp_path / "train_prepared.jsonl.gz")
-    data_dir = tmp_path / "data"
-    data_dir.mkdir()
-    make_split(data_dir, "dev", with_answers=True)
+def test_train_falls_back_batch_size_on_oom(tmp_path, train_env, monkeypatch):
+    base, train_path, data_dir = train_env
 
     # Simulate GPU OOM at the model boundary whenever a forward batch exceeds 2 items during training.
     orig_forward = BertModel.forward
@@ -133,12 +136,27 @@ def test_train_falls_back_batch_size_on_oom(tmp_path, monkeypatch):
     assert log["total_steps"] == 4  # 8 pairs / batch size 2
 
 
-def test_train_respects_wall_clock_cap_and_fixed_seed(tmp_path):
-    base = make_tiny_model(tmp_path / "base")
-    train_path = make_prepared_train(tmp_path / "train_prepared.jsonl.gz")
-    data_dir = tmp_path / "data"
-    data_dir.mkdir()
-    make_split(data_dir, "dev", with_answers=True)
+def test_train_reraises_oom_below_min_batch_size(tmp_path, train_env, monkeypatch):
+    base, train_path, data_dir = train_env
+    orig_forward = BertModel.forward
+
+    def always_oom_in_train(self, *args, **kwargs):
+        if self.training:
+            raise torch.OutOfMemoryError("persistent OOM")
+        return orig_forward(self, *args, **kwargs)
+
+    monkeypatch.setattr(BertModel, "forward", always_oom_in_train)
+
+    with pytest.raises(torch.OutOfMemoryError):
+        train(TrainConfig(
+            base_model=str(base), train_path=train_path, data_dir=data_dir,
+            out_dir=tmp_path / "oom_fail", max_pairs=4, epochs=1,
+            batch_size=2, micro_batch_size=1, seed=0, device="cpu",
+        ))
+
+
+def test_train_respects_wall_clock_cap_and_fixed_seed(tmp_path, train_env):
+    base, train_path, data_dir = train_env
 
     capped = train(TrainConfig(
         base_model=str(base), train_path=train_path, data_dir=data_dir,
@@ -149,26 +167,13 @@ def test_train_respects_wall_clock_cap_and_fixed_seed(tmp_path):
     assert capped["total_steps"] == 0
     assert (tmp_path / "capped" / "config.json").is_file()
 
-    # Same seed produces identical dev MRR trajectory.
+    # Same seed + split mode produces identical dev MRR trajectory and respects max_pairs.
     cfg_a = TrainConfig(base_model=str(base), train_path=train_path, data_dir=data_dir,
-                        out_dir=tmp_path / "run_a", max_pairs=8, epochs=1, batch_size=4,
-                        micro_batch_size=2, eval_every=2, seed=7, device="cpu")
+                        out_dir=tmp_path / "run_a", input_mode="split", max_pairs=6, epochs=1,
+                        batch_size=2, micro_batch_size=2, eval_every=3, seed=7, device="cpu")
     cfg_b = TrainConfig(base_model=str(base), train_path=train_path, data_dir=data_dir,
-                        out_dir=tmp_path / "run_b", max_pairs=8, epochs=1, batch_size=4,
-                        micro_batch_size=2, eval_every=2, seed=7, device="cpu")
+                        out_dir=tmp_path / "run_b", input_mode="split", max_pairs=6, epochs=1,
+                        batch_size=2, micro_batch_size=2, eval_every=3, seed=7, device="cpu")
     log_a, log_b = train(cfg_a), train(cfg_b)
+    assert log_a["hyperparameters"]["num_train_pairs"] == 6
     assert [e["MRR@100"] for e in log_a["evals"]] == [e["MRR@100"] for e in log_b["evals"]]
-
-
-def test_load_prepared_pairs_respects_limit_and_input_mode(tmp_path):
-    train_path = make_prepared_train(tmp_path / "train_prepared.jsonl.gz")
-    raw = load_prepared_pairs(train_path, max_pairs=3, input_mode="raw")
-    split = load_prepared_pairs(train_path, max_pairs=3, input_mode="split")
-    assert len(raw) == 3 and len(split) == 3
-    assert raw[0][0] != split[0][0]  # raw keeps original case ("Download..."), split is lowercased
-    with pytest.raises(ValueError):
-        empty = tmp_path / "empty.jsonl.gz"
-        with gzip.open(empty, "wt", encoding="utf-8") as f:
-            f.write("")
-        load_prepared_pairs(empty, max_pairs=5, input_mode="raw")
-

@@ -1,9 +1,9 @@
 {
   "hyperparameters": {
     "base_model": "codesage/codesage-small-v2",
-    "train_path": "C:\\Users\\3ania\\Desktop\\rysunki\\szkola\\hackaton\\repo2\\golemHackaton\\cache\\train_prepared.jsonl.gz",
-    "data_dir": "C:\\Users\\3ania\\Desktop\\rysunki\\szkola\\hackaton\\repo2\\golemHackaton\\data",
-    "out_dir": "models\\codesage-small-v2-ft",
+    "train_path": "cache/train_prepared.jsonl.gz",
+    "data_dir": "data",
+    "out_dir": "models/codesage-small-v2-ft",
     "input_mode": "raw",
     "max_pairs": 60000,
     "epochs": 2,
