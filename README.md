@@ -24,6 +24,13 @@ uv run python -m codesearch.pipeline --split dev --k1 1.5 --b 0.6
 uv run python -m codesearch.pipeline --ranker dense --model codesage/codesage-small-v2 --dense-input raw
 ```
 
+Pool assignment (Sinkhorn over each pool's score matrix, exploits the one-to-one pool structure) is a flag on any ranker; tune its temperature on dev pools 1–2 and check on 3–4 with `codesearch.tune_assign` (takes the same ranker flags):
+
+```bash
+uv run python -m codesearch.pipeline --split dev --assign                        # defaults: T=2, 10 iterations (tuned on BM25) [--assign-hungarian]
+uv run python -m codesearch.tune_assign
+```
+
 The dense ranker takes a hub id or a local model directory. Models are read from the local Hugging Face cache first, so once downloaded everything runs offline (set `HF_HUB_OFFLINE=1` to enforce it).
 
 Zero-shot bake-off of the candidate base models on dev (metrics, encoding time, results in `cache/bakeoff_dev.json`):
@@ -65,5 +72,7 @@ uv run mypy codesearch tests --ignore-missing-imports
 - `codesearch/bm25.py`: BM25 ranker on sparse matrices
 - `codesearch/dense.py`: dense (bi-encoder, cosine) ranker and the Hugging Face encoder with per-model recipes
 - `codesearch/bakeoff.py`: zero-shot model comparison on dev
+- `codesearch/assign.py`: pool assignment (Sinkhorn, optional Hungarian at rank 1) on score matrices
+- `codesearch/tune_assign.py`: grid search for pool assignment on dev pools 1–2, checked on 3–4
 - `codesearch/submission.py`: top-100 ranking and a rule-checking submission writer
 - `codesearch/pipeline.py`: the CLI entry point

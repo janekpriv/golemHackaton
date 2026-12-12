@@ -17,6 +17,8 @@ Log of every experiment. All scores are on dev (5 pools × 1000 queries) using t
 | 2f | Zero-shot `Salesforce/codet5p-110m-embedding` (`raw`, q128/c256, CUDA) | 0.6879 | 0.5998 | 0.8448 | bake-off |
 | 2g | Zero-shot `jinaai/jina-embeddings-v2-base-code` (`raw`, q128/c256, CUDA) | 0.7331 | 0.6530 | 0.8796 | bake-off |
 | 2h | Zero-shot `codesage/codesage-small-v2` (`raw`, q128/c256, CUDA) | 0.7800 | 0.7262 | 0.8678 | ✅ current test submission |
+| 4a | BM25 (1b) + pool assignment: Sinkhorn T=2.0, 10 iterations ⚠️ dataset structure | 0.5288 | 0.4530 | 0.6748 | ✅ apply to the final ranker |
+| 4b | BM25 (1b) + pool assignment: Sinkhorn T=2.0, 3 iterations, Hungarian at rank 1 ⚠️ dataset structure | 0.5233 | 0.4410 | 0.6760 | ✗ (4a better on pools 1–2 and 3–4) |
 
 ### 1. BM25 tracer bullet (issue #2)
 
@@ -70,6 +72,23 @@ No dev score: this prepares training data for the dense ranker (#7), it does not
   - *Provenance caveats (checked before downloading, user accepted risk to include all four):* none of the four released checkpoints are fine-tuned on AdvTest labels. However: (a) `codesage/codesage-small-v2` was pretrained on The Stack v2 (public GitHub, not decontaminated against CSN) and its model card reports zero-shot AdvTest evaluation; (b) `microsoft/unixcoder-base` was pretrained on 2.3M CSN pairs (likely including CSN test); (c) `jinaai/jina-embeddings-v2-base-code`'s 150M training pairs are undisclosed; (d) `Salesforce/codet5p-110m-embedding` explicitly decontaminated stage 1 against CSN repos and is the most conservative fallback if organisers flag benchmark-reported models.
 - **Zero-shot submission produced:** `submissions/submission_test.csv` regenerated offline (`HF_HUB_OFFLINE=1`) from `codesage/codesage-small-v2` (`--dense-input raw`), validated by `validate_submission.py`.
 
+### 4. Pool assignment on BM25 (issue #4) ⚠️ exploits dataset structure, not semantics
+
+- **What:** `codesearch/assign.py` `assign_pool()` takes any pool `ScoreMatrix` and returns one with the same shape and ids. It runs Sinkhorn on exp(score / T) in log space (alternating row and column `logsumexp` normalisation), and candidates are ordered by the normalised score. `hungarian_top1` also moves each query's `linear_sum_assignment` match to rank 1 and keeps the rest of the Sinkhorn order. Pipeline flags: `--assign --assign-temperature T --assign-iterations N [--assign-hungarian]`.
+- **Why it works:** every candidate is the gold of exactly one query in its pool. When two queries both put the same candidate first, the one that claims it more strongly keeps it, and the other one's runner-up moves up. This uses how the dataset was built, not query–code understanding, so we report it separately from ranker gains.
+- **Tuning** (`uv run python -m codesearch.tune_assign`): grid T ∈ {0.01 … 5} × iterations ∈ {1, 3, 10, 30, 100} × Hungarian on/off, scored on pools 1–2 only. The grid scores come from numpy over the gold mapping, and they match `evaluate.py` on the no-assignment baseline to 4 decimals (pools 1–2: 0.4450, pools 3–4: 0.4402). The temperature depends on the score scale (BM25 scores are 0–~50), so re-tune it for dense or fused scores.
+
+  | Setting (chosen on pools 1–2) | Pools 1–2 MRR | Pools 3–4 MRR (check) | Pools 3–4 R@1 |
+  |---|---:|---:|---:|
+  | none | 0.4450 | 0.4402 | 0.3655 |
+  | Sinkhorn T=2.0, 10 it | 0.5191 | 0.5227 | 0.4505 |
+  | Sinkhorn T=2.0, 3 it + Hungarian | 0.5167 | 0.5136 | 0.4310 |
+
+- **Official dev results** (`evaluate.py`, all 5 pools). Without: 0.4480 / 0.3736 / 0.5936. **With: 0.5288 / 0.4530 / 0.6748** (+0.081 MRR). Per pool (MRR): 0: 0.4697→0.5605 · 1: 0.4454→0.5234 · 2: 0.4445→0.5148 · 3: 0.4319→0.5279 · 4: 0.4486→0.5175. Pool 0 was used for neither tuning nor checking and gains the most, so the gain is not overfit to the tuning pools.
+- **Sanity check on the jump (+0.08):** `assign_pool` sees only the score matrix and ids. Nothing in it or in the pipeline reads `dev_answers.csv` before scoring. A gain of this size is expected, because BM25's top-1 is shared by several queries for many candidates, and those collisions are exactly what Sinkhorn resolves.
+- **Hungarian at rank 1 is worse:** it helps at very low iteration counts, but a hard assignment turns every wrong match into a confident wrong rank 1. Well-converged Sinkhorn already orders by the soft assignment. Kept as an option, off by default.
+- **Submission:** `submissions/submission_test_bm25_assign.csv` (validated, local only because `submissions/` is gitignored except `submission_test.csv`). Regenerate with `uv run python -m codesearch.pipeline --split test --assign --out-dir <dir>` (the defaults are now the tuned T=2, 10 iterations; pass a scratch `--out-dir` so the committed `submission_test.csv` is not overwritten). The committed `submission_test.csv` stays the zero-shot CodeSage one (dev 0.7800), because BM25 + assignment (0.5288) is weaker. The next step is to re-tune T on the dense and fused matrices and apply assignment to the final ranker.
+
 ## AI-agent use
 
 - **#2, implemented by Claude Code (`/implement`, TDD).** The agent tested only at the seams agreed in the spec (#1): the end-to-end pipeline on a synthetic split, `tokenize()` examples, and the score-matrix cache.
@@ -118,3 +137,17 @@ No dev score: this prepares training data for the dense ranker (#7), it does not
   - Removing `--dense-input raw` / reverting the `raw` submission as scope creep. Measuring `raw` yielded +0.065 to +0.102 MRR across all four models (+0.1018 on CodeSage); we keep `split` as the `DenseRanker` default while keeping the better submission.
   - Pinning Hugging Face Hub commit revisions: models run from the local cache (`HF_HUB_OFFLINE=1`), and fine-tuning will save a local checkpoint directory.
   - Extracting `encode_seconds` out of `DenseRanker` into a wrapper: one float attribute is simpler than a timing proxy.
+- **#4, implemented by Claude Code (`/implement`, TDD at Seam 2 + Seam 1).**
+  - The tests are the hand-built matrices the spec agreed on. One is a shared top-1 that Sinkhorn has to break. One checks that shape and id order are preserved and the input is not mutated. One checks that the Hungarian option puts the assigned candidate first and keeps the rest in Sinkhorn order. A pipeline test checks that the flags still produce a valid submission that scores 1.0.
+  - The first Hungarian test failed in its *precondition*, not in the feature: even one Sinkhorn iteration already fixed the hand-built conflict. The agent changed the baseline to zero iterations instead of loosening the assertion, so the test still isolates the Hungarian option. It also caught that its first pipeline test reran the pipeline without assignment and overwrote the file it was about to score, and rewrote the test to score `main()`'s own output.
+  - Leak check before trusting +0.08: the numpy tuning metrics were compared with `evaluate.py` on the baseline, and the untouched pool 0 was looked at separately.
+  - The agent did not overwrite the committed test submission with BM25 + assignment, because it would replace a dev-0.78 submission with a dev-0.53 one. It wrote the new submission next to it.
+- **Code review (two sub-agents, standards + spec) on the #4 commit.** What we accepted:
+  - The `--assign` defaults (T=0.05, 20 iterations) were untuned, so plain `--assign` gave 0.4906 instead of 0.5288. The defaults are now the tuned T=2, 10 iterations, and the help text says to re-tune T for other score scales. Rerun: plain `--assign` → 0.5288.
+  - Glossary wording: "matching" → "assignment" in the docstring and help text. `tune_assign.evaluate` was renamed to `pool_metrics` so it doesn't shadow the organisers' `evaluate.py`.
+
+  What we declined, and why:
+  - Scoring the tuning grid with `evaluate.py`. It would write 90 CSVs. The numpy metric is cross-checked against `evaluate.py` on the baseline, and every reported number comes from `evaluate.py`.
+  - Bundling the three assignment parameters into a config type. They travel through one `partial` and one grid, so a type would be speculative before fusion exists.
+  - Committing `submission_test_bm25_assign.csv`. It is weaker than the committed dense submission, and it can be regenerated with one command.
+
