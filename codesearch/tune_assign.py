@@ -35,8 +35,10 @@ def metrics(ranks: np.ndarray) -> dict[str, float]:
             "Recall@1": float((ranks == 1).mean()), "Recall@10": float((ranks <= 10).mean())}
 
 
-def evaluate(matrices: dict[int, ScoreMatrix], gold: dict[str, str], pools, **kw) -> dict[str, float]:
-    ranks = [gold_ranks(assign_pool(matrices[p], **kw) if kw else matrices[p], gold) for p in pools]
+def pool_metrics(matrices: dict[int, ScoreMatrix], gold: dict[str, str], pools, **kw) -> dict[str, float]:
+    """Metrics over `pools`; with no keyword arguments, the ranker's scores without assignment."""
+    assigned = bool(kw)
+    ranks = [gold_ranks(assign_pool(matrices[p], **kw) if assigned else matrices[p], gold) for p in pools]
     return metrics(np.concatenate(ranks))
 
 
@@ -55,16 +57,16 @@ def main(argv=None):
     ranker = build_ranker(args)
     matrices = cached_scores(ranker, split, None if args.no_cache else args.cache_dir)
 
-    base = {name: evaluate(matrices, gold, pools) for name, pools in (("tune", TUNE_POOLS), ("check", CHECK_POOLS))}
+    base = {name: pool_metrics(matrices, gold, pools) for name, pools in (("tune", TUNE_POOLS), ("check", CHECK_POOLS))}
     print(f"{ranker.name}  no assignment: tune {base['tune']}  check {base['check']}")
     results = []
     for t, it, hung in itertools.product(own.temperatures, own.iterations, (False, True)):
-        r = evaluate(matrices, gold, TUNE_POOLS, temperature=t, iterations=it, hungarian_top1=hung)
+        r = pool_metrics(matrices, gold, TUNE_POOLS, temperature=t, iterations=it, hungarian_top1=hung)
         results.append(({"temperature": t, "iterations": it, "hungarian_top1": hung}, r))
         print(f"T={t:<6} it={it:<4} hung={hung!s:<5}  tune MRR {r['MRR@100']:.4f}  R@1 {r['Recall@1']:.4f}")
     for hung in (False, True):
         best, r = max((x for x in results if x[0]["hungarian_top1"] == hung), key=lambda x: x[1]["MRR@100"])
-        check = evaluate(matrices, gold, CHECK_POOLS, **best)
+        check = pool_metrics(matrices, gold, CHECK_POOLS, **best)
         print(json.dumps({"best": best, "tune": r, "check": check, "check_baseline": base["check"]}))
 
 

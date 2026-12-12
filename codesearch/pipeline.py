@@ -3,7 +3,7 @@
     uv run python -m codesearch.pipeline              # dev + test
     uv run python -m codesearch.pipeline --split dev
     uv run python -m codesearch.pipeline --ranker dense --model microsoft/unixcoder-base
-    uv run python -m codesearch.pipeline --assign --assign-temperature 0.05 --assign-hungarian
+    uv run python -m codesearch.pipeline --split dev --assign    # Sinkhorn, tuned on BM25: T=2, 10 iterations
 """
 import argparse
 import csv
@@ -96,10 +96,11 @@ def parse_args(argv=None) -> argparse.Namespace:
                     help="dense: identifier-split text (default) or the raw text")
     ap.add_argument("--assign", action="store_true",
                     help="pool assignment: Sinkhorn-normalise each pool's score matrix")
-    ap.add_argument("--assign-temperature", type=float, default=0.05, help="pool assignment")
-    ap.add_argument("--assign-iterations", type=int, default=20, help="pool assignment")
+    ap.add_argument("--assign-temperature", type=float, default=2.0,
+                    help="pool assignment (tuned for BM25; re-tune for other rankers)")
+    ap.add_argument("--assign-iterations", type=int, default=10, help="pool assignment")
     ap.add_argument("--assign-hungarian", action="store_true",
-                    help="pool assignment: force the Hungarian match to rank 1")
+                    help="pool assignment: put the Hungarian-assigned candidate at rank 1")
     return ap.parse_args(argv)
 
 

@@ -13,11 +13,12 @@ from scipy.special import logsumexp
 from codesearch.scores import ScoreMatrix
 
 
-def assign_pool(m: ScoreMatrix, temperature: float = 0.05, iterations: int = 20,
+def assign_pool(m: ScoreMatrix, temperature: float = 2.0, iterations: int = 10,
                 hungarian_top1: bool = False) -> ScoreMatrix:
     """Same ids and shape as `m`; scores are log Sinkhorn-normalised probabilities.
+    Defaults are tuned for BM25 on dev pools 1-2 (METHOD.md §4); re-tune T for other score scales.
 
-    `hungarian_top1` moves each query's candidate in the best one-to-one matching
+    `hungarian_top1` moves each query's candidate in the best one-to-one assignment
     (`linear_sum_assignment` on the Sinkhorn scores) to rank 1 and keeps the rest in order.
     """
     log_p = m.scores.astype(np.float64) / temperature

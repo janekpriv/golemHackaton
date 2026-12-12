@@ -27,7 +27,7 @@ uv run python -m codesearch.pipeline --ranker dense --model codesage/codesage-sm
 Pool assignment (Sinkhorn over each pool's score matrix, exploits the one-to-one pool structure) is a flag on any ranker; tune its temperature on dev pools 1–2 and check on 3–4 with `codesearch.tune_assign` (takes the same ranker flags):
 
 ```bash
-uv run python -m codesearch.pipeline --split dev --assign --assign-temperature 2 --assign-iterations 10 [--assign-hungarian]
+uv run python -m codesearch.pipeline --split dev --assign                        # defaults: T=2, 10 iterations (tuned on BM25) [--assign-hungarian]
 uv run python -m codesearch.tune_assign
 ```
 

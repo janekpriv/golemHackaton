@@ -87,7 +87,7 @@ No dev score: this prepares training data for the dense ranker (#7), it does not
 - **Official dev results** (`evaluate.py`, all 5 pools). Without: 0.4480 / 0.3736 / 0.5936. **With: 0.5288 / 0.4530 / 0.6748** (+0.081 MRR). Per pool (MRR): 0: 0.4697→0.5605 · 1: 0.4454→0.5234 · 2: 0.4445→0.5148 · 3: 0.4319→0.5279 · 4: 0.4486→0.5175. Pool 0 was used for neither tuning nor checking and gains the most, so the gain is not overfit to the tuning pools.
 - **Sanity check on the jump (+0.08):** `assign_pool` sees only the score matrix and ids. Nothing in it or in the pipeline reads `dev_answers.csv` before scoring. A gain of this size is expected, because BM25's top-1 is shared by several queries for many candidates, and those collisions are exactly what Sinkhorn resolves.
 - **Hungarian at rank 1 is worse:** it helps at very low iteration counts, but a hard assignment turns every wrong match into a confident wrong rank 1. Well-converged Sinkhorn already orders by the soft assignment. Kept as an option, off by default.
-- **Submission:** `submissions/submission_test_bm25_assign.csv` (validated, local only because `submissions/` is gitignored except `submission_test.csv`). Regenerate with `uv run python -m codesearch.pipeline --split test --assign --assign-temperature 2 --assign-iterations 10 --out-dir <dir>`. The committed `submission_test.csv` stays the zero-shot CodeSage one (dev 0.7800), because BM25 + assignment (0.5288) is weaker. The next step is to re-tune T on the dense and fused matrices and apply assignment to the final ranker.
+- **Submission:** `submissions/submission_test_bm25_assign.csv` (validated, local only because `submissions/` is gitignored except `submission_test.csv`). Regenerate with `uv run python -m codesearch.pipeline --split test --assign --out-dir <dir>` (the defaults are now the tuned T=2, 10 iterations; pass a scratch `--out-dir` so the committed `submission_test.csv` is not overwritten). The committed `submission_test.csv` stays the zero-shot CodeSage one (dev 0.7800), because BM25 + assignment (0.5288) is weaker. The next step is to re-tune T on the dense and fused matrices and apply assignment to the final ranker.
 
 ## AI-agent use
 
@@ -142,4 +142,12 @@ No dev score: this prepares training data for the dense ranker (#7), it does not
   - The first Hungarian test failed in its *precondition*, not in the feature: even one Sinkhorn iteration already fixed the hand-built conflict. The agent changed the baseline to zero iterations instead of loosening the assertion, so the test still isolates the Hungarian option. It also caught that its first pipeline test reran the pipeline without assignment and overwrote the file it was about to score, and rewrote the test to score `main()`'s own output.
   - Leak check before trusting +0.08: the numpy tuning metrics were compared with `evaluate.py` on the baseline, and the untouched pool 0 was looked at separately.
   - The agent did not overwrite the committed test submission with BM25 + assignment, because it would replace a dev-0.78 submission with a dev-0.53 one. It wrote the new submission next to it.
+- **Code review (two sub-agents, standards + spec) on the #4 commit.** What we accepted:
+  - The `--assign` defaults (T=0.05, 20 iterations) were untuned, so plain `--assign` gave 0.4906 instead of 0.5288. The defaults are now the tuned T=2, 10 iterations, and the help text says to re-tune T for other score scales. Rerun: plain `--assign` → 0.5288.
+  - Glossary wording: "matching" → "assignment" in the docstring and help text. `tune_assign.evaluate` was renamed to `pool_metrics` so it doesn't shadow the organisers' `evaluate.py`.
+
+  What we declined, and why:
+  - Scoring the tuning grid with `evaluate.py`. It would write 90 CSVs. The numpy metric is cross-checked against `evaluate.py` on the baseline, and every reported number comes from `evaluate.py`.
+  - Bundling the three assignment parameters into a config type. They travel through one `partial` and one grid, so a type would be speculative before fusion exists.
+  - Committing `submission_test_bm25_assign.csv`. It is weaker than the committed dense submission, and it can be regenerated with one command.
 
