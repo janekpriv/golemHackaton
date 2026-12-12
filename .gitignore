@@ -1,0 +1,9 @@
+__pycache__/
+.ipynb_checkpoints/
+submissions/*
+!submissions/.gitkeep
+docs/*.aux
+docs/*.log
+docs/*.out
+docs/*.fls
+docs/*.fdb_latexmk
