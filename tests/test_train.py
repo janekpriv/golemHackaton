@@ -94,11 +94,11 @@ def test_train_produces_checkpoint_that_plugs_into_pipeline(tmp_path, train_env)
     # Seam 1: saved checkpoint plugs into DenseRanker + pipeline for both dev and test.
     ranker = DenseRanker(HFEncoder(str(out_dir), device="cpu", batch_size=4), input_mode="raw")
     dev_metrics = run("dev", data_dir=data_dir, out_path=tmp_path / "submission_dev.csv",
-                      cache_dir=tmp_path / "cache", ranker=ranker)
+                      cache_dir=tmp_path / "cache", rankers=ranker)
     assert dev_metrics is not None
     assert dev_metrics["overall"]["MRR@100"] >= 0.0
     run("test", data_dir=data_dir, out_path=tmp_path / "submission_test.csv",
-        cache_dir=tmp_path / "cache", ranker=ranker)
+        cache_dir=tmp_path / "cache", rankers=ranker)
     assert (tmp_path / "submission_test.csv").is_file()
 
 
