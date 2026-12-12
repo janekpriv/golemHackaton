@@ -31,7 +31,7 @@ uv run python -m codesearch.pipeline --split dev --assign                       
 uv run python -m codesearch.tune_assign
 ```
 
-Fusion (per-query z-score or min-max normalisation, then a weighted sum) runs when `--ranker` lists several rankers, with one `--weights` value per ranker. The current test submission is fusion + pool assignment (dev MRR 0.8524); tune the weights on dev pools 1–2 with `codesearch.tune_fusion`, and the assignment temperature on the fused matrix with `codesearch.tune_assign` (same flags):
+Fusion (per-query z-score or min-max normalisation, then a weighted sum) runs when `--ranker` lists several rankers, with one `--weights` value per ranker. Tune the weights on dev pools 1–2 with `codesearch.tune_fusion`, and the assignment temperature on the fused matrix with `codesearch.tune_assign` (same flags):
 
 ```bash
 uv run python -m codesearch.pipeline --ranker bm25 dense --model codesage/codesage-small-v2 --dense-input raw \
@@ -63,6 +63,13 @@ uv run python -m codesearch.prepare_train            # -> cache/train_prepared.j
 uv run python -m codesearch.prepare_train --show 5   # also print anonymised train vs dev side by side
 ```
 
+## Fine-tune dense ranker
+
+```bash
+uv run python -m codesearch.train                    # -> models/codesage-small-v2-ft/ (+ train_log.json)
+uv run python -m codesearch.pipeline --ranker dense --model models/codesage-small-v2-ft --dense-input raw
+```
+
 ## Test
 
 ```bash
@@ -79,6 +86,7 @@ uv run mypy codesearch tests --ignore-missing-imports
 - `codesearch/scores.py`: the score-matrix interface every ranker returns, plus its disk cache
 - `codesearch/bm25.py`: BM25 ranker on sparse matrices
 - `codesearch/dense.py`: dense (bi-encoder, cosine) ranker and the Hugging Face encoder with per-model recipes
+- `codesearch/train.py`: contrastive InfoNCE fine-tuning (GradCache + OOM fallback, best dev checkpoint)
 - `codesearch/bakeoff.py`: zero-shot model comparison on dev
 - `codesearch/fuse.py`: fusion (per-query normalisation, weighted sum) of several rankers' score matrices
 - `codesearch/tune_fusion.py`: grid search for fusion weights and normalisation on dev pools 1–2, checked on 3–4

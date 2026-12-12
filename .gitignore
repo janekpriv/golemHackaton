@@ -9,6 +9,10 @@ docs/*.fls
 docs/*.fdb_latexmk
 !submissions/submission_test.csv
 cache/
+models/*
+!models/*/
+models/*/*
+!models/*/train_log.json
 .venv/
 .mypy_cache/
 .pytest_cache/
