@@ -55,6 +55,13 @@ uv run python -m codesearch.prepare_train            # -> cache/train_prepared.j
 uv run python -m codesearch.prepare_train --show 5   # also print anonymised train vs dev side by side
 ```
 
+## Fine-tune dense ranker
+
+```bash
+uv run python -m codesearch.train                    # -> models/codesage-small-v2-ft/ (+ train_log.json)
+uv run python -m codesearch.pipeline --ranker dense --model models/codesage-small-v2-ft --dense-input raw
+```
+
 ## Test
 
 ```bash
@@ -71,6 +78,7 @@ uv run mypy codesearch tests --ignore-missing-imports
 - `codesearch/scores.py`: the score-matrix interface every ranker returns, plus its disk cache
 - `codesearch/bm25.py`: BM25 ranker on sparse matrices
 - `codesearch/dense.py`: dense (bi-encoder, cosine) ranker and the Hugging Face encoder with per-model recipes
+- `codesearch/train.py`: contrastive InfoNCE fine-tuning (GradCache + OOM fallback, best dev checkpoint)
 - `codesearch/bakeoff.py`: zero-shot model comparison on dev
 - `codesearch/assign.py`: pool assignment (Sinkhorn, optional Hungarian at rank 1) on score matrices
 - `codesearch/tune_assign.py`: grid search for pool assignment on dev pools 1–2, checked on 3–4

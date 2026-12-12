@@ -16,9 +16,10 @@ Log of every experiment. All scores are on dev (5 pools × 1000 queries) using t
 | 2e | Zero-shot `microsoft/unixcoder-base` (`raw`, q128/c256, CUDA) | 0.6245 | 0.5378 | 0.7832 | bake-off |
 | 2f | Zero-shot `Salesforce/codet5p-110m-embedding` (`raw`, q128/c256, CUDA) | 0.6879 | 0.5998 | 0.8448 | bake-off |
 | 2g | Zero-shot `jinaai/jina-embeddings-v2-base-code` (`raw`, q128/c256, CUDA) | 0.7331 | 0.6530 | 0.8796 | bake-off |
-| 2h | Zero-shot `codesage/codesage-small-v2` (`raw`, q128/c256, CUDA) | 0.7800 | 0.7262 | 0.8678 | ✅ current test submission |
+| 2h | Zero-shot `codesage/codesage-small-v2` (`raw`, q128/c256, CUDA) | 0.7800 | 0.7262 | 0.8678 | superseded by 5 |
 | 4a | BM25 (1b) + pool assignment: Sinkhorn T=2.0, 10 iterations ⚠️ dataset structure | 0.5288 | 0.4530 | 0.6748 | ✅ apply to the final ranker |
 | 4b | BM25 (1b) + pool assignment: Sinkhorn T=2.0, 3 iterations, Hungarian at rank 1 ⚠️ dataset structure | 0.5233 | 0.4410 | 0.6760 | ✗ (4a better on pools 1–2 and 3–4) |
+| 5 | Fine-tuned `codesage/codesage-small-v2` (`raw`, 60k pairs, 2 ep, InfoNCE bs=64 GradCache, best ckpt step 1500) | **0.8641** | **0.8078** | **0.9590** | ✅ current test submission |
 
 ### 1. BM25 tracer bullet (issue #2)
 
@@ -89,6 +90,25 @@ No dev score: this prepares training data for the dense ranker (#7), it does not
 - **Hungarian at rank 1 is worse:** it helps at very low iteration counts, but a hard assignment turns every wrong match into a confident wrong rank 1. Well-converged Sinkhorn already orders by the soft assignment. Kept as an option, off by default.
 - **Submission:** `submissions/submission_test_bm25_assign.csv` (validated, local only because `submissions/` is gitignored except `submission_test.csv`). Regenerate with `uv run python -m codesearch.pipeline --split test --assign --out-dir <dir>` (the defaults are now the tuned T=2, 10 iterations; pass a scratch `--out-dir` so the committed `submission_test.csv` is not overwritten). The committed `submission_test.csv` stays the zero-shot CodeSage one (dev 0.7800), because BM25 + assignment (0.5288) is weaker. The next step is to re-tune T on the dense and fused matrices and apply assignment to the final ranker.
 
+### 5. Fine-tuned dense ranker on CUDA GPU (issue #7)
+
+- **Command:** `HF_HUB_OFFLINE=1 uv run python -m codesearch.train --base-model codesage/codesage-small-v2 --dense-input raw --max-pairs 60000 --epochs 2 --batch-size 64 --micro-batch-size 8 --lr 2e-5 --eval-every 500 --max-minutes 60 --seed 0 --out-dir models/codesage-small-v2-ft`
+- **Hardware & input choice:** ran on the local **NVIDIA GeForce RTX 3070 Laptop GPU (8 GB VRAM, CUDA 13.0, fp16 autocast)** instead of M4 MPS per user request; base model `codesage/codesage-small-v2` with `--dense-input raw` selected from `benchmark.md` (zero-shot `0.7800` vs `0.6782` on `split`). Trained strictly on the first 60,000 rows of `cache/train_prepared.jsonl.gz` (already anonymised like dev/test and shuffled with seed 0); dev is evaluation-only.
+- **Training recipe (`codesearch/train.py`):** symmetric in-batch-negatives InfoNCE (`temperature=0.05`) over L2-normalised mean-pooled embeddings, AdamW (`lr=2e-5`, `weight_decay=0.01`, 5% linear warmup + cosine decay, grad clip 1.0), `query_max_len=128`, `code_max_len=256`, 60-minute wall-clock cap. Because `CodeSageModel` does not implement gradient checkpointing and naive `bs=64` OOMs on 8 GB VRAM (while naive `bs=32` spills into Windows shared memory at 2.65 s/step), we use **GradCache** (`micro_batch_size=8` with saved CPU/CUDA RNG state per chunk and within-batch length sorting): mathematically exact 64-pair InfoNCE gradients in ~3.6 GB VRAM at ~1.16 s/step, plus automatic batch-size halving on `torch.OutOfMemoryError`.
+- **Full-dev learning curve** (`models/codesage-small-v2-ft/train_log.json`, 39m 25s total, 0 OOMs):
+
+  | Step | Epoch | Elapsed (s) | Dev MRR@100 | R@1 | R@10 | Kept |
+  |---:|---:|---:|---:|---:|---:|---|
+  | 0 | 0 | 28.6 | 0.7800 | 0.7262 | 0.8678 | zero-shot baseline |
+  | 500 | 1 | 637.3 | 0.8482 | 0.7898 | 0.9514 | intermediate best |
+  | 938 | 1 | 1182.1 | 0.8596 | 0.8038 | 0.9554 | intermediate best |
+  | 1000 | 2 | 1279.1 | 0.8570 | 0.8018 | 0.9538 | — |
+  | **1500** | **2** | **1893.1** | **0.8641** | **0.8078** | **0.9590** | **✅ best checkpoint** |
+  | 1876 | 2 | 2364.7 | 0.8640 | 0.8076 | 0.9592 | plateaued |
+
+- **Official dev & test verification (`HF_HUB_OFFLINE=1`):** `codesearch.pipeline --split dev test --ranker dense --model models/codesage-small-v2-ft --dense-input raw`, independently confirmed by `evaluate.py` (`MRR@100=0.8641`, `Recall@1=0.8078`, `Recall@10=0.9590`, matching `train_log.json` to 4 decimals) and `validate_submission.py` (`VALID: 500000 rows; 5000 of 5000 queries covered`). Per-pool MRR@100: 0: `0.8649` · 1: `0.8621` · 2: `0.8761` · 3: `0.8626` · 4: `0.8549` (+0.074 to +0.097 on every pool). Checkpoint directory size: **489.8 MB** (under the 2 GB limit; weights gitignored until the single LFS commit at code freeze, `train_log.json` tracked).
+- **Sanity check on the jump (`0.7800 → 0.8641`, +0.0841 MRR, R@10 `0.8678 → 0.9590`):** training reads only `cache/train_prepared.jsonl.gz` (derived solely from `data/train.jsonl.gz`, disjoint repositories per `docs/data_card.md`); `dev_answers.csv` is loaded only inside `evaluate_dev()` under `model.eval()` / `torch.inference_mode()`. Gains are uniform across all 5 dev pools and smooth across epochs, consistent with adapting CodeSage from natural code to AdvTest `Func`/`arg_N` anonymised functions and CSN docstring style.
+
 ## AI-agent use
 
 - **#2, implemented by Claude Code (`/implement`, TDD).** The agent tested only at the seams agreed in the spec (#1): the end-to-end pipeline on a synthetic split, `tokenize()` examples, and the score-matrix cache.
@@ -150,4 +170,9 @@ No dev score: this prepares training data for the dense ranker (#7), it does not
   - Scoring the tuning grid with `evaluate.py`. It would write 90 CSVs. The numpy metric is cross-checked against `evaluate.py` on the baseline, and every reported number comes from `evaluate.py`.
   - Bundling the three assignment parameters into a config type. They travel through one `partial` and one grid, so a type would be speculative before fusion exists.
   - Committing `submission_test_bm25_assign.csv`. It is weaker than the committed dense submission, and it can be regenerated with one command.
+- **#7, implemented with Antigravity (`/implement`, TDD on CUDA GPU, branch `finetune-dense-7`).**
+  - *Hardware probe before coding:* Probed `codesage/codesage-small-v2` on the 8 GB RTX 3070 before writing the trainer. Caught two traps up front: `CodeSageModel.supports_gradient_checkpointing` is `False`, so naive `bs=64` OOMs (14.3 GiB) and even naive `bs=32` spills into Windows shared memory (8.59 GB, 2.65 s/step). Switched to GradCache (`micro_batch_size=8` with per-chunk RNG state save/restore and within-batch length sorting), cutting peak VRAM to 3.58 GB and step time to ~1.16 s while keeping exact 64-pair InfoNCE gradients. Also verified `save_pretrained()` copies `*_codesage.py` so `HFEncoder` reloads fine-tuned checkpoints offline (`HF_HUB_OFFLINE=1`).
+  - *Seam-level TDD without internal mocks:* Tested `train()` at Seam 1 & Seam 2 using a tiny 1-layer local `BertModel` fixture (`0.14s` on CPU, no downloads) that flows through real `HFEncoder`, `DenseRanker`, `pipeline.run`, and `evaluate.score`, plus a boundary-level `torch.OutOfMemoryError` test on `BertModel.forward` to verify batch-size halving, a wall-clock cap test, and a fixed-seed determinism test.
+  - *Post-run log inspection:* Noticed in `train_log.json` that `train_loss` at `eval_every=500` steps logged only the last single batch (`0.0443`) because `loss_window.clear()` ran at `step % 50 == 0` right before `eval_every`. Fixed `codesearch/train.py` to pass the 50-step rolling average to `maybe_eval` before clearing.
+
 

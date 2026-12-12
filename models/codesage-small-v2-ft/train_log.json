@@ -1,0 +1,149 @@
+{
+  "hyperparameters": {
+    "base_model": "codesage/codesage-small-v2",
+    "train_path": "C:\\Users\\3ania\\Desktop\\rysunki\\szkola\\hackaton\\repo2\\golemHackaton\\cache\\train_prepared.jsonl.gz",
+    "data_dir": "C:\\Users\\3ania\\Desktop\\rysunki\\szkola\\hackaton\\repo2\\golemHackaton\\data",
+    "out_dir": "models\\codesage-small-v2-ft",
+    "input_mode": "raw",
+    "max_pairs": 60000,
+    "epochs": 2,
+    "batch_size": 64,
+    "micro_batch_size": 8,
+    "lr": 2e-05,
+    "weight_decay": 0.01,
+    "warmup_ratio": 0.05,
+    "temperature": 0.05,
+    "query_max_len": 128,
+    "code_max_len": 256,
+    "eval_every": 500,
+    "eval_batch_size": 64,
+    "max_minutes": 60.0,
+    "seed": 0,
+    "device": "cuda",
+    "num_train_pairs": 60000
+  },
+  "oom_fallbacks": [],
+  "evals": [
+    {
+      "MRR@100": 0.78,
+      "Recall@1": 0.7262,
+      "Recall@10": 0.8678,
+      "per_pool_MRR": {
+        "0": 0.7907,
+        "1": 0.7798,
+        "2": 0.7954,
+        "3": 0.7656,
+        "4": 0.7686
+      },
+      "eval_seconds": 22.6,
+      "step": 0,
+      "epoch": 0,
+      "elapsed_seconds": 28.6
+    },
+    {
+      "MRR@100": 0.8482,
+      "Recall@1": 0.7898,
+      "Recall@10": 0.9514,
+      "per_pool_MRR": {
+        "0": 0.8536,
+        "1": 0.8439,
+        "2": 0.8601,
+        "3": 0.8424,
+        "4": 0.8409
+      },
+      "eval_seconds": 23.2,
+      "step": 500,
+      "epoch": 1,
+      "elapsed_seconds": 637.3,
+      "train_loss": 0.1089
+    },
+    {
+      "MRR@100": 0.8596,
+      "Recall@1": 0.8038,
+      "Recall@10": 0.9554,
+      "per_pool_MRR": {
+        "0": 0.8602,
+        "1": 0.8595,
+        "2": 0.8753,
+        "3": 0.8489,
+        "4": 0.8541
+      },
+      "eval_seconds": 23.0,
+      "step": 938,
+      "epoch": 1,
+      "elapsed_seconds": 1182.1,
+      "train_loss": 0.2407
+    },
+    {
+      "MRR@100": 0.857,
+      "Recall@1": 0.8018,
+      "Recall@10": 0.9538,
+      "per_pool_MRR": {
+        "0": 0.8581,
+        "1": 0.8562,
+        "2": 0.8735,
+        "3": 0.8466,
+        "4": 0.8506
+      },
+      "eval_seconds": 22.9,
+      "step": 1000,
+      "epoch": 2,
+      "elapsed_seconds": 1279.1,
+      "train_loss": 0.1505
+    },
+    {
+      "MRR@100": 0.8641,
+      "Recall@1": 0.8078,
+      "Recall@10": 0.959,
+      "per_pool_MRR": {
+        "0": 0.8649,
+        "1": 0.8621,
+        "2": 0.8761,
+        "3": 0.8626,
+        "4": 0.8549
+      },
+      "eval_seconds": 23.1,
+      "step": 1500,
+      "epoch": 2,
+      "elapsed_seconds": 1893.1,
+      "train_loss": 0.0443
+    },
+    {
+      "MRR@100": 0.864,
+      "Recall@1": 0.8076,
+      "Recall@10": 0.9592,
+      "per_pool_MRR": {
+        "0": 0.8626,
+        "1": 0.8655,
+        "2": 0.8767,
+        "3": 0.8622,
+        "4": 0.8531
+      },
+      "eval_seconds": 23.0,
+      "step": 1876,
+      "epoch": 2,
+      "elapsed_seconds": 2364.7,
+      "train_loss": 0.1162
+    }
+  ],
+  "best": {
+    "MRR@100": 0.8641,
+    "Recall@1": 0.8078,
+    "Recall@10": 0.959,
+    "per_pool_MRR": {
+      "0": 0.8649,
+      "1": 0.8621,
+      "2": 0.8761,
+      "3": 0.8626,
+      "4": 0.8549
+    },
+    "eval_seconds": 23.1,
+    "step": 1500,
+    "epoch": 2,
+    "elapsed_seconds": 1893.1,
+    "train_loss": 0.0443
+  },
+  "stopped_early_wall_clock": false,
+  "total_steps": 1876,
+  "elapsed_seconds": 2364.7
+}
