@@ -7,3 +7,9 @@ docs/*.log
 docs/*.out
 docs/*.fls
 docs/*.fdb_latexmk
+!submissions/submission_test.csv
+cache/
+.venv/
+.mypy_cache/
+.pytest_cache/
+*.egg-info/

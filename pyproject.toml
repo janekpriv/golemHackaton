@@ -1,0 +1,30 @@
+[project]
+name = "codesearch"
+version = "0.1.0"
+description = "Find the Function: rank anonymised Python functions for English queries"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy",
+    "scipy",
+    "pandas",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "notebook",
+    "mypy>=2.4.1",
+    "scipy-stubs>=1.18.1.1",
+    "pandas-stubs>=3.1.2.261202",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["codesearch"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

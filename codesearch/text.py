@@ -1,0 +1,12 @@
+"""Text normalisation shared by queries and candidates, for every ranker."""
+import re
+
+# Anonymisation placeholders carry no meaning, so they are dropped before splitting.
+_PLACEHOLDER = re.compile(r"\b(?:Func|arg_\d+)\b")
+# Acronym before a capitalised word, capitalised/lowercase word, trailing acronym, digit run.
+_WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
+
+
+def tokenize(text: str) -> list[str]:
+    """Split identifiers (camelCase, snake_case, digits) into lowercase words."""
+    return [w.lower() for w in _WORD.findall(_PLACEHOLDER.sub(" ", text))]
