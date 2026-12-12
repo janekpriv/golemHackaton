@@ -1,4 +1,5 @@
 """The single place that knows the data file formats."""
+import gzip
 import json
 from collections import defaultdict
 from dataclasses import dataclass
@@ -58,3 +59,16 @@ def load_split(data_dir: Path, split: str) -> Split:
     answers = data_dir / f"{split}_answers.csv"
     return Split(split, pools, answers if answers.exists() else None, cand_path)
 
+
+@dataclass(frozen=True)
+class TrainingPair:
+    id: str
+    query: str
+    code: str
+
+
+def load_train(path: Path) -> list[TrainingPair]:
+    """Training pairs from `train.jsonl.gz`, in file order, real names intact."""
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f if line.strip()]
+    return [TrainingPair(str(r["id"]), r["query"], r["code"]) for r in rows]
