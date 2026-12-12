@@ -31,6 +31,14 @@ uv run python -m codesearch.pipeline --split dev --assign                       
 uv run python -m codesearch.tune_assign
 ```
 
+Fusion (per-query z-score or min-max normalisation, then a weighted sum) runs when `--ranker` lists several rankers, with one `--weights` value per ranker. The current test submission is fusion + pool assignment (dev MRR 0.8524); tune the weights on dev pools 1–2 with `codesearch.tune_fusion`, and the assignment temperature on the fused matrix with `codesearch.tune_assign` (same flags):
+
+```bash
+uv run python -m codesearch.pipeline --ranker bm25 dense --model codesage/codesage-small-v2 --dense-input raw \
+    --weights 0.2 0.8 --fusion-norm zscore --assign --assign-temperature 0.2 --assign-iterations 100
+uv run python -m codesearch.tune_fusion --ranker bm25 dense --model codesage/codesage-small-v2 --dense-input raw
+```
+
 The dense ranker takes a hub id or a local model directory. Models are read from the local Hugging Face cache first, so once downloaded everything runs offline (set `HF_HUB_OFFLINE=1` to enforce it).
 
 Zero-shot bake-off of the candidate base models on dev (metrics, encoding time, results in `cache/bakeoff_dev.json`):
@@ -72,6 +80,8 @@ uv run mypy codesearch tests --ignore-missing-imports
 - `codesearch/bm25.py`: BM25 ranker on sparse matrices
 - `codesearch/dense.py`: dense (bi-encoder, cosine) ranker and the Hugging Face encoder with per-model recipes
 - `codesearch/bakeoff.py`: zero-shot model comparison on dev
+- `codesearch/fuse.py`: fusion (per-query normalisation, weighted sum) of several rankers' score matrices
+- `codesearch/tune_fusion.py`: grid search for fusion weights and normalisation on dev pools 1–2, checked on 3–4
 - `codesearch/assign.py`: pool assignment (Sinkhorn, optional Hungarian at rank 1) on score matrices
 - `codesearch/tune_assign.py`: grid search for pool assignment on dev pools 1–2, checked on 3–4
 - `codesearch/submission.py`: top-100 ranking and a rule-checking submission writer

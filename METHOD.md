@@ -16,9 +16,12 @@ Log of every experiment. All scores are on dev (5 pools × 1000 queries) using t
 | 2e | Zero-shot `microsoft/unixcoder-base` (`raw`, q128/c256, CUDA) | 0.6245 | 0.5378 | 0.7832 | bake-off |
 | 2f | Zero-shot `Salesforce/codet5p-110m-embedding` (`raw`, q128/c256, CUDA) | 0.6879 | 0.5998 | 0.8448 | bake-off |
 | 2g | Zero-shot `jinaai/jina-embeddings-v2-base-code` (`raw`, q128/c256, CUDA) | 0.7331 | 0.6530 | 0.8796 | bake-off |
-| 2h | Zero-shot `codesage/codesage-small-v2` (`raw`, q128/c256, CUDA) | 0.7800 | 0.7262 | 0.8678 | ✅ current test submission |
+| 2h | Zero-shot `codesage/codesage-small-v2` (`raw`, q128/c256, CUDA) | 0.7800 | 0.7262 | 0.8678 | ✅ dense ranker in 5a–5c |
 | 4a | BM25 (1b) + pool assignment: Sinkhorn T=2.0, 10 iterations ⚠️ dataset structure | 0.5288 | 0.4530 | 0.6748 | ✅ apply to the final ranker |
 | 4b | BM25 (1b) + pool assignment: Sinkhorn T=2.0, 3 iterations, Hungarian at rank 1 ⚠️ dataset structure | 0.5233 | 0.4410 | 0.6760 | ✗ (4a better on pools 1–2 and 3–4) |
+| 5a | Fusion: BM25 (1b) 0.2 + CodeSage (2h) 0.8, per-query z-score | 0.7857 | 0.7280 | 0.8806 | ✅ |
+| 5b | CodeSage (2h) + pool assignment: Sinkhorn T=0.01, 100 iterations (re-tuned for cosine) ⚠️ dataset structure | 0.8338 | 0.7948 | 0.9054 | ✗ (5c better on pools 1–2 and 3–4) |
+| 5c | Fusion (5a) + pool assignment: Sinkhorn T=0.2, 100 iterations ⚠️ dataset structure | **0.8524** | **0.8126** | **0.9190** | ✅ current test submission |
 
 ### 1. BM25 tracer bullet (issue #2)
 
@@ -89,6 +92,36 @@ No dev score: this prepares training data for the dense ranker (#7), it does not
 - **Hungarian at rank 1 is worse:** it helps at very low iteration counts, but a hard assignment turns every wrong match into a confident wrong rank 1. Well-converged Sinkhorn already orders by the soft assignment. Kept as an option, off by default.
 - **Submission:** `submissions/submission_test_bm25_assign.csv` (validated, local only because `submissions/` is gitignored except `submission_test.csv`). Regenerate with `uv run python -m codesearch.pipeline --split test --assign --out-dir <dir>` (the defaults are now the tuned T=2, 10 iterations; pass a scratch `--out-dir` so the committed `submission_test.csv` is not overwritten). The committed `submission_test.csv` stays the zero-shot CodeSage one (dev 0.7800), because BM25 + assignment (0.5288) is weaker. The next step is to re-tune T on the dense and fused matrices and apply assignment to the final ranker.
 
+### 5. Fusion of BM25 and dense (issue #6)
+
+- **What:** `codesearch/fuse.py` `fuse(matrices, weights, norm)` normalises each ranker's pool matrix per query (row z-score, or row min-max), then takes the weighted sum. The output has the same shape and ids, and fusion refuses matrices whose query or candidate ids differ. Pipeline flags: `--ranker bm25 dense --weights W_BM25 W_DENSE --fusion-norm {zscore,minmax}`. With a single ranker there is no fusion, and the raw scores pass through unchanged, so the BM25 and dense assignment temperatures from #4 still hold. Fusion runs before pool assignment, and `tune_assign` takes the same flags, so T can be tuned on the fused matrix.
+- **Dense scores on this machine:** CodeSage-small-v2 (`raw`) re-encoded on an Apple M-series GPU (MPS) gives 0.7800 / 0.7262 / 0.8676, against 0.7800 / 0.7262 / 0.8678 on the RTX 3070 in #5. One query moves by a few ranks around R@10, from fp16 on CUDA versus fp32 on MPS.
+- **Tuning** (`uv run python -m codesearch.tune_fusion ...`): BM25 weight 0 to 1 in steps of 0.05 (dense = 1 − w) × {z-score, min-max}, scored on pools 1–2 only. The numpy metrics reproduce the single-ranker baselines from #4 and #5 to 4 decimals.
+
+  | Setting (chosen on pools 1–2) | Pools 1–2 MRR | Pools 3–4 MRR (check) | Pools 3–4 R@1 |
+  |---|---:|---:|---:|
+  | dense alone | 0.7876 | 0.7672 | 0.7100 |
+  | **z-score, w = 0.2 / 0.8** | **0.7915** | 0.7751 | 0.7140 |
+  | min-max, w = 0.15 / 0.85 | 0.7905 | 0.7773 | 0.7180 |
+
+  Z-score wins on the tuning pools, so we keep it. Min-max is 0.002 better on the check pools, which is inside the noise. Both fall off quickly above w = 0.3 (z-score w = 0.45: 0.7410), because BM25 is 0.34 MRR weaker.
+- **Fusion + pool assignment:** with the fusion fixed, T and iterations were re-tuned on the fused pools 1–2 matrix (T ∈ {0.01 … 5} × {1 … 100} iterations × Hungarian). Best: **T=0.2, 100 iterations, no Hungarian** (pools 1–2: 0.8599, pools 3–4: 0.8433). Two checks before keeping it:
+  - *Does assignment want different fusion weights?* We swept w_BM25 ∈ {0, 0.1, 0.2, 0.3, 0.4} at T=0.2: tune MRR 0.8444 / 0.8562 / **0.8599** / 0.8549 / 0.8431. 0.2 stays best, so we tuned the two steps one after the other rather than jointly.
+  - *Is the fusion gain more than a better temperature?* Dense alone with its own tuned assignment (T=0.01, 100 iterations; cosine scores are on a much smaller scale) gives pools 1–2: 0.8459, pools 3–4: 0.8226. Fusion + assignment is above it on both, by 0.014 and 0.021.
+  - *Are the chosen settings at the edge of the grid?* (raised in review) T=0.01 for dense and 100 iterations were grid edges. Extending them: dense T=0.005 → 0.8428 and T=0.002 → 0.8406 (both worse); 300 iterations moves dense to 0.8461 on pools 1–2 (0.8222 on 3–4) and leaves fusion at 0.8599. Both optima are inside the grid, and the gap stays.
+- **Official dev results** (`evaluate.py`, all 5 pools):
+
+  | | MRR@100 | R@1 | R@10 | Pool MRR 0 / 1 / 2 / 3 / 4 |
+  |---|---:|---:|---:|---|
+  | dense (2h) | 0.7800 | 0.7262 | 0.8676 | 0.7905 / 0.7798 / 0.7954 / 0.7656 / 0.7687 |
+  | fusion (5a) | 0.7857 | 0.7280 | 0.8806 | 0.7953 / 0.7889 / 0.7941 / 0.7743 / 0.7759 |
+  | dense + assignment (5b) ⚠️ | 0.8338 | 0.7948 | 0.9054 | 0.8321 / 0.8347 / 0.8570 / 0.8245 / 0.8207 |
+  | fusion + assignment (5c) ⚠️ | **0.8524** | **0.8126** | **0.9190** | 0.8558 / 0.8543 / 0.8655 / 0.8507 / 0.8360 |
+
+  Fusion alone is a small semantic gain (+0.006 MRR, mostly R@10: +0.013). BM25 recovers gold candidates the dense ranker puts low, and it rarely changes rank 1. Pool assignment adds much more on top of the fused matrix (+0.067) than fusion does alone, because the better R@10 gives Sinkhorn more correct runner-ups to promote. Pool 0, which was in neither the tuning nor the check pools, gains like the rest (0.7905 → 0.8558).
+- **Sanity check on the jump (0.7800 → 0.8524):** `fuse` and `assign_pool` see only score matrices and ids. Nothing reads `dev_answers.csv` before the submission is written. Most of the gain is assignment, which is the same size as on BM25 in #4 (+0.08). Every number in the table above comes from `evaluate.py`, and the test file passes `validate_submission.py` (500,000 rows).
+- **Submission:** `submissions/submission_test.csv` is now 5c, regenerated offline (`HF_HUB_OFFLINE=1`) with the command in the README. It replaces the zero-shot dense submission (dev 0.7800). The dense ranker is still zero-shot. When the fine-tuned model (#7) lands, the fusion weights and T have to be re-tuned on its matrices.
+
 ## AI-agent use
 
 - **#2, implemented by Claude Code (`/implement`, TDD).** The agent tested only at the seams agreed in the spec (#1): the end-to-end pipeline on a synthetic split, `tokenize()` examples, and the score-matrix cache.
@@ -151,3 +184,23 @@ No dev score: this prepares training data for the dense ranker (#7), it does not
   - Bundling the three assignment parameters into a config type. They travel through one `partial` and one grid, so a type would be speculative before fusion exists.
   - Committing `submission_test_bm25_assign.csv`. It is weaker than the committed dense submission, and it can be regenerated with one command.
 
+- **#6, implemented by Claude Code (`/implement`, TDD at Seam 2 + Seam 1).**
+  - The tests are the cases agreed in #1. On hand-built matrices: all the weight on one ranker reproduces its ordering (z-score and min-max), shape and id order are kept and the inputs are not changed, equal min-max weights give an order worked out by hand that differs from both inputs, and matrices with different candidate order are refused. Through the pipeline: fusing BM25 (weight 1) with a fake dense ranker (weight 0) writes a byte-identical file to BM25 alone, and the CLI rejects a weight count that does not match the ranker count.
+  - Three Seam 2 tests passed on their first run, because the minimal `fuse` already covered them. To make sure they could still fail, the agent checked that the equal-weights test's expected order differs from both inputs' orders.
+  - **Questioning the order of tuning.** The spec tunes fusion and then assignment. The agent checked whether assignment would prefer a different BM25 weight (it does not: 0.2 is still best), and compared against dense + assignment with *its own* tuned T. Without that, the fusion gain under assignment would have been mixed up with a better temperature.
+  - **A failed run was caught, not reported.** The first official run of fusion printed nothing because the agent kept the flags in a shell variable, and zsh does not word-split it. It reran with the flags spelled out instead of reporting partial numbers.
+  - The agent replaced the committed `submission_test.csv` (dense, 0.7800) only after the replacement validated and scored higher on dev with `evaluate.py`.
+- **Code review (two sub-agents, standards + spec) on the #6 change.** What we accepted:
+  - Glossary: "blend" is an _Avoid_ term for fusion. It was renamed in a test name and in METHOD.md, and "dense model" became "dense ranker".
+  - In `pipeline.py`, the `fuse` parameter shadowed the imported `fuse()`. It is now `fusion: Fusion`. `run(ranker=…)` became `rankers=`, because it takes one ranker or several.
+  - `tune_fusion` duplicated `tune_assign`'s dev-loading and metric code. Both now use `tune_assign.load_dev()` and `pool_metrics()`, and `tune_fusion` goes through `pipeline.score_split()`. A rerun picks the same setting with the same numbers.
+  - The spec reviewer pointed out that T=0.01 (dense) and 100 iterations were grid edges, so the fusion gain under assignment could be overstated. We extended both grids (§5). The optima are inside, and the gain stays.
+  - Row 5b had no kept/not verdict. It now has one.
+
+  What we declined, and why:
+  - A config type for `(weights, norm)` next to the assignment triple. The pair travels through one `partial` and one grid, as the three assignment parameters did in #4.
+  - Moving the fusion pipeline tests from `tests/test_dense.py` to `tests/test_pipeline.py`. They need the fake `WordCountEncoder` that lives there.
+  - Dropping the CLI test that calls `build_rankers` / `build_fusion` directly. It follows the existing `build_ranker` test, and the flags are an acceptance criterion. The behaviour check is the Seam 1 test (byte-identical to BM25 alone).
+  - Requiring `--weights` when several rankers are given. Equal weights are a reasonable default, and the README and METHOD.md give the tuned command.
+  - Validating weights (negative or all zero) and generalising `simplex` down to two rankers. These are harmless either way.
+  - Bit-exact reproducibility across machines. Dense scores differ by one query between CUDA fp16 and MPS fp32 (§5). Pinning that down is out of scope for #6.

@@ -2,6 +2,7 @@
 
     uv run python -m codesearch.tune_assign                    # BM25 (default k1/b)
     uv run python -m codesearch.tune_assign --ranker dense --model codesage/codesage-small-v2 --dense-input raw
+    uv run python -m codesearch.tune_assign --ranker bm25 dense --dense-input raw --weights 0.3 0.7   # fused
 
 Grid metrics are computed in numpy from the gold mapping for speed; rerun the chosen setting
 through `codesearch.pipeline --split dev --assign ...` to get the official `evaluate.py` scores.
@@ -14,11 +15,21 @@ import json
 import numpy as np
 
 from codesearch.assign import assign_pool
-from codesearch.data import load_split
-from codesearch.pipeline import build_ranker, parse_args as pipeline_args
-from codesearch.scores import ScoreMatrix, cached_scores
+from codesearch.data import Split, load_split
+from codesearch.pipeline import build_fusion, build_rankers, parse_args as pipeline_args, score_split
+from codesearch.scores import ScoreMatrix
 
 TUNE_POOLS, CHECK_POOLS = (1, 2), (3, 4)
+
+
+def load_dev(pipeline_argv: list[str]) -> tuple[argparse.Namespace, Split, dict[str, str]]:
+    """Pipeline flags (forced to the dev split), the dev split, and its gold mapping query -> candidate."""
+    args = pipeline_args(pipeline_argv + ["--split", "dev"])
+    split = load_split(args.data_dir, "dev")
+    assert split.answers_path is not None
+    with open(split.answers_path, newline="") as f:
+        gold = {r["query_id"]: r["candidate_id"] for r in csv.DictReader(f)}
+    return args, split, gold
 
 
 def gold_ranks(m: ScoreMatrix, gold: dict[str, str]) -> np.ndarray:
@@ -48,17 +59,12 @@ def main(argv=None):
                     default=[0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0])
     ap.add_argument("--iterations", type=int, nargs="+", default=[1, 3, 10, 30, 100])
     own, rest = ap.parse_known_args(argv)
-    args = pipeline_args(rest + ["--split", "dev"])
-
-    split = load_split(args.data_dir, "dev")
-    assert split.answers_path is not None
-    with open(split.answers_path, newline="") as f:
-        gold = {r["query_id"]: r["candidate_id"] for r in csv.DictReader(f)}
-    ranker = build_ranker(args)
-    matrices = cached_scores(ranker, split, None if args.no_cache else args.cache_dir)
+    args, split, gold = load_dev(rest)
+    rankers = build_rankers(args)
+    matrices = score_split(split, rankers, None if args.no_cache else args.cache_dir, fusion=build_fusion(args))
 
     base = {name: pool_metrics(matrices, gold, pools) for name, pools in (("tune", TUNE_POOLS), ("check", CHECK_POOLS))}
-    print(f"{ranker.name}  no assignment: tune {base['tune']}  check {base['check']}")
+    print(f"{'+'.join(r.name for r in rankers)}  no assignment: tune {base['tune']}  check {base['check']}")
     results = []
     for t, it, hung in itertools.product(own.temperatures, own.iterations, (False, True)):
         r = pool_metrics(matrices, gold, TUNE_POOLS, temperature=t, iterations=it, hungarian_top1=hung)
