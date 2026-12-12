@@ -50,7 +50,7 @@ def test_dense_ranker_plugs_into_the_pipeline(tmp_path):
     make_split(data_dir, "dev", with_answers=True)
 
     metrics = run("dev", data_dir=data_dir, out_path=tmp_path / "submission_dev.csv",
-                  cache_dir=tmp_path / "cache", ranker=DenseRanker(WordCountEncoder()))
+                  cache_dir=tmp_path / "cache", rankers=DenseRanker(WordCountEncoder()))
 
     assert metrics is not None
     assert metrics["overall"]["MRR@100"] == pytest.approx(1.0)
@@ -86,3 +86,38 @@ def test_cli_flags_select_dense_ranker_with_distinct_cache_keys(tmp_path):
     assert len({bm25.name, dense_split.name, dense_raw.name}) == 3
     assert "finetuned_model" in dense_split.name
 
+
+def test_fusing_bm25_with_full_weight_reproduces_the_bm25_submission(tmp_path):
+    from functools import partial
+    from codesearch.bm25 import BM25Ranker
+    from codesearch.fuse import fuse
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    make_split(data_dir, "dev", with_answers=True)
+    alone, fused = tmp_path / "alone.csv", tmp_path / "fused.csv"
+
+    run("dev", data_dir=data_dir, out_path=alone, cache_dir=tmp_path / "cache", rankers=BM25Ranker())
+    metrics = run("dev", data_dir=data_dir, out_path=fused, cache_dir=tmp_path / "cache",
+                  rankers=[BM25Ranker(), DenseRanker(WordCountEncoder())],
+                  fusion=partial(fuse, weights=[1.0, 0.0], norm="zscore"))
+
+    assert fused.read_text() == alone.read_text()
+    assert metrics is not None and metrics["overall"]["MRR@100"] == pytest.approx(1.0)
+
+
+def test_cli_flags_select_the_rankers_to_fuse_and_their_weights(tmp_path):
+    from codesearch.bm25 import BM25Ranker
+    from codesearch.pipeline import build_fusion, build_rankers
+    from codesearch.scores import ScoreMatrix
+    args = parse_args(["--ranker", "bm25", "dense", "--weights", "1", "0", "--fusion-norm", "minmax"])
+
+    rankers = build_rankers(args)
+    assert [type(r) for r in rankers] == [BM25Ranker, DenseRanker]
+    a = ScoreMatrix(np.array([[2.0, 1.0, 0.0]]), ["q"], ["x", "y", "z"])
+    b = ScoreMatrix(np.array([[0.0, 1.0, 2.0]]), ["q"], ["x", "y", "z"])
+    fusion = build_fusion(args)
+    assert fusion is not None and fusion([a, b]).scores.argmax() == 0  # all weight on the first ranker
+    assert build_fusion(parse_args([])) is None  # one ranker: its raw scores, no fusion
+
+    with pytest.raises(SystemExit):
+        parse_args(["--ranker", "bm25", "dense", "--weights", "1"])  # one weight per ranker

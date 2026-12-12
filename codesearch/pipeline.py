@@ -4,17 +4,19 @@
     uv run python -m codesearch.pipeline --split dev
     uv run python -m codesearch.pipeline --ranker dense --model microsoft/unixcoder-base
     uv run python -m codesearch.pipeline --split dev --assign    # Sinkhorn, tuned on BM25: T=2, 10 iterations
+    uv run python -m codesearch.pipeline --split dev --ranker bm25 dense --dense-input raw --weights 0.3 0.7
 """
 import argparse
 import csv
 import tempfile
 from functools import partial
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 
 from codesearch.assign import assign_pool
 from codesearch.bm25 import BM25Ranker
 from codesearch.data import Split, load_split
+from codesearch.fuse import NORMS, fuse
 from codesearch.scores import Ranker, ScoreMatrix, cached_scores
 from codesearch.submission import rank_top_k, write_submission
 from evaluate import score
@@ -44,25 +46,53 @@ def evaluate_per_pool(split: Split, submission_path: Path) -> dict[str | int, di
     return metrics
 
 
+Fusion = Callable[[list[ScoreMatrix]], ScoreMatrix]
+
+
+def score_split(split: Split, rankers: Sequence[Ranker], cache_dir: Path | None, refresh: bool = False,
+                fusion: Fusion | None = None) -> dict[int, ScoreMatrix]:
+    """One score matrix per pool: the single ranker's (cached) scores, or several rankers' combined by `fusion`."""
+    per_ranker = [cached_scores(r, split, cache_dir, refresh=refresh) for r in rankers]
+    if len(per_ranker) == 1 and fusion is None:
+        return per_ranker[0]
+    if fusion is None:
+        raise ValueError(f"{len(per_ranker)} rankers need a fusion step")
+    return {p: fusion([m[p] for m in per_ranker]) for p in split.pools}
+
+
 def run(split_name: str, data_dir: Path, out_path: Path, cache_dir: Path | None,
-        ranker: Ranker | None = None, refresh: bool = False,
-        rescore: Callable[[ScoreMatrix], ScoreMatrix] | None = None) -> dict[str | int, dict] | None:
-    """Rank a split (BM25 by default), optionally rescore each pool (e.g. pool assignment),
-    write a validated submission, and return metrics if gold is available."""
+        rankers: Ranker | Sequence[Ranker] | None = None, refresh: bool = False,
+        rescore: Callable[[ScoreMatrix], ScoreMatrix] | None = None,
+        fusion: Fusion | None = None) -> dict[str | int, dict] | None:
+    """Rank a split (BM25 by default; several rankers are combined by `fusion`), optionally rescore
+    each pool (e.g. pool assignment), write a validated submission, and return metrics if gold is available."""
     split = load_split(data_dir, split_name)
-    matrices = cached_scores(ranker or BM25Ranker(), split, cache_dir, refresh=refresh)
+    rankers = list(rankers) if isinstance(rankers, Sequence) else [rankers or BM25Ranker()]
+    matrices = score_split(split, rankers, cache_dir, refresh=refresh, fusion=fusion)
     if rescore:
         matrices = {p: rescore(m) for p, m in matrices.items()}
     write_submission(rank_top_k(matrices), split, out_path)
     return evaluate_per_pool(split, out_path) if split.answers_path else None
 
 
-def build_ranker(args: argparse.Namespace) -> Ranker:
-    if args.ranker == "bm25":
+def build_ranker(args: argparse.Namespace, kind: str | None = None) -> Ranker:
+    """One ranker of `kind` (default: the first `--ranker`), configured from the flags."""
+    if (kind or args.ranker[0]) == "bm25":
         return BM25Ranker(k1=args.k1, b=args.b)
     from codesearch.dense import DenseRanker, HFEncoder  # torch is only imported when needed
     return DenseRanker(HFEncoder(args.model, device=args.device, batch_size=args.batch_size),
                        input_mode=args.dense_input)
+
+
+def build_rankers(args: argparse.Namespace) -> list[Ranker]:
+    return [build_ranker(args, kind) for kind in args.ranker]
+
+
+def build_fusion(args: argparse.Namespace) -> Fusion | None:
+    """Fusion over the `--ranker` list; None for a single ranker, which keeps its raw scores."""
+    if len(args.ranker) == 1:
+        return None
+    return partial(fuse, weights=args.weights or [1.0] * len(args.ranker), norm=args.fusion_norm)
 
 
 def build_rescore(args: argparse.Namespace) -> Callable[[ScoreMatrix], ScoreMatrix] | None:
@@ -86,7 +116,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--out-dir", type=Path, default=REPO / "submissions")
     ap.add_argument("--cache-dir", type=Path, default=REPO / "cache")
     ap.add_argument("--no-cache", action="store_true")
-    ap.add_argument("--ranker", choices=["bm25", "dense"], default="bm25")
+    ap.add_argument("--ranker", nargs="+", choices=["bm25", "dense"], default=["bm25"],
+                    help="one ranker, or several to fuse (e.g. --ranker bm25 dense)")
+    ap.add_argument("--weights", type=float, nargs="+", default=None,
+                    help="fusion: one weight per --ranker (default: equal)")
+    ap.add_argument("--fusion-norm", choices=NORMS, default="zscore",
+                    help="fusion: per-query score normalisation before the weighted sum")
     ap.add_argument("--k1", type=float, default=1.2, help="BM25")
     ap.add_argument("--b", type=float, default=0.75, help="BM25")
     ap.add_argument("--model", default="codesage/codesage-small-v2", help="dense: hub id or local path")
@@ -101,16 +136,21 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--assign-iterations", type=int, default=10, help="pool assignment")
     ap.add_argument("--assign-hungarian", action="store_true",
                     help="pool assignment: put the Hungarian-assigned candidate at rank 1")
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    if len(set(args.ranker)) != len(args.ranker):
+        ap.error("--ranker lists a ranker twice")
+    if args.weights is not None and len(args.weights) != len(args.ranker):
+        ap.error(f"--weights needs one weight per --ranker ({len(args.ranker)}), got {len(args.weights)}")
+    return args
 
 
 def main(argv=None):
     args = parse_args(argv)
-    ranker, rescore = build_ranker(args), build_rescore(args)
+    rankers, fusion, rescore = build_rankers(args), build_fusion(args), build_rescore(args)
     for split in args.split:
         out = args.out_dir / f"submission_{split}.csv"
-        metrics = run(split, args.data_dir, out, None if args.no_cache else args.cache_dir, ranker,
-                      rescore=rescore)
+        metrics = run(split, args.data_dir, out, None if args.no_cache else args.cache_dir, rankers,
+                      rescore=rescore, fusion=fusion)
         print(f"[{split}] wrote {out}")
         if metrics:
             print(format_metrics(metrics))
