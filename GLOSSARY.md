@@ -21,7 +21,7 @@ The single candidate whose docstring a query originally was.
 _Avoid_: answer, label, target, positive
 
 **Anonymised code**:
-Code in the form used in dev and test: the function's own name replaced by `Func` everywhere, and arguments and locals renamed `arg_0`, `arg_1`, ….
+Code in the form used in dev and test: parameters, assigned and loop variables, and plain names in a parameter list renamed `arg_0`, `arg_1`, … (never after a dot; `with`/`except`/comprehension names kept), then the function's own name replaced by `Func` as a raw substring, also inside other words and strings (`loaded` → `Funced`). Exact rules in `METHOD.md` §2.
 _Avoid_: obfuscated, masked
 
 **Training pair**:
